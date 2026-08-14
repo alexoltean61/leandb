@@ -1,0 +1,299 @@
+// Full name: core::clone::Clone
+#[lang_item(Clone)]
+#[diagnostic_item("Clone")]
+pub trait Clone<Self>
+{
+    fn clone<'_0_1>;
+    non-dyn-compatible
+}
+
+// Full name: core::clone::impls::{impl Clone for usize}::clone
+pub fn impl_Clone_for_usize::clone<'_0>(_1: &'_0 usize) -> usize
+= <opaque>
+
+// Full name: core::clone::impls::{impl Clone for usize}
+impl "impl_Clone_for_usize" Clone for usize {
+    fn clone<'_0_1> = impl_Clone_for_usize::clone<'_0_1>
+    non-dyn-compatible
+}
+
+// Full name: core::cmp::PartialEq
+#[lang_item(PartialEq)]
+#[diagnostic_item("PartialEq")]
+pub trait PartialEq<Self, Rhs>
+{
+    fn eq<'_0_1, '_1_1>;
+    vtable: core::cmp::PartialEq::{vtable}<Rhs>
+}
+
+// Full name: core::cmp::Ordering
+#[lang_item(OrderingEnum)]
+pub enum Ordering {
+  Less,
+  Equal,
+  Greater,
+}
+
+// Full name: core::option::Option
+#[lang_item(Option)]
+#[diagnostic_item("Option")]
+pub enum Option<T> {
+  None,
+  Some { _0: T },
+}
+
+// Full name: core::cmp::PartialOrd
+#[lang_item(PartialOrd)]
+#[diagnostic_item("PartialOrd")]
+pub trait PartialOrd<Self, Rhs>
+{
+    proof ImpliedClause0: (Self: PartialEq<Rhs>)
+    fn partial_cmp<'_0_1, '_1_1>;
+    vtable: core::cmp::PartialOrd::{vtable}<Rhs>
+}
+
+// Full name: core::cmp::impls::{impl PartialEq<usize> for usize}::eq
+pub fn impl_PartialEq_usize_for_usize::eq<'_0, '_1>(_1: &'_0 usize, _2: &'_1 usize) -> bool
+= <opaque>
+
+// Full name: core::cmp::impls::{impl PartialEq<usize> for usize}
+impl "impl_PartialEq_usize_for_usize" PartialEq<usize> for usize {
+    fn eq<'_0_1, '_1_1> = impl_PartialEq_usize_for_usize::eq<'_0_1, '_1_1>
+    vtable: impl_PartialEq_usize_for_usize::{vtable}
+}
+
+// Full name: core::cmp::impls::{impl PartialOrd<usize> for usize}::partial_cmp
+pub fn impl_PartialOrd_usize_for_usize::partial_cmp<'_0, '_1>(_1: &'_0 usize, _2: &'_1 usize) -> Option<Ordering>
+= <opaque>
+
+// Full name: core::cmp::impls::{impl PartialOrd<usize> for usize}
+impl "impl_PartialOrd_usize_for_usize" PartialOrd<usize> for usize {
+    proof ImpliedClause0: (usize: PartialEq<usize>) = impl_PartialEq_usize_for_usize
+    fn partial_cmp<'_0_1, '_1_1> = impl_PartialOrd_usize_for_usize::partial_cmp<'_0_1, '_1_1>
+    vtable: impl_PartialOrd_usize_for_usize::{vtable}
+}
+
+opaque type ()
+
+// Full name: core::iter::range::Step
+#[diagnostic_item("range_step")]
+pub trait Step<Self>
+{
+    proof ImpliedClause0: (Self: Clone)
+    proof ImpliedClause1: (Self: PartialOrd<Self>)
+    fn steps_between<'_0_1, '_1_1>;
+    fn forward_checked;
+    fn forward_overflowing;
+    fn backward_checked;
+    fn backward_overflowing;
+    non-dyn-compatible
+}
+
+// Full name: core::iter::range::{impl Step for usize}::backward_overflowing
+pub fn backward_overflowing(_1: usize, _2: usize) -> (usize, bool)
+= <opaque>
+
+// Full name: core::iter::range::{impl Step for usize}::forward_overflowing
+pub fn forward_overflowing(_1: usize, _2: usize) -> (usize, bool)
+= <opaque>
+
+// Full name: core::iter::range::{impl Step for usize}::backward_checked
+pub fn backward_checked(_1: usize, _2: usize) -> Option<usize>
+= <opaque>
+
+// Full name: core::iter::range::{impl Step for usize}::forward_checked
+pub fn forward_checked(_1: usize, _2: usize) -> Option<usize>
+= <opaque>
+
+// Full name: core::iter::range::{impl Step for usize}::steps_between
+pub fn steps_between<'_0, '_1>(_1: &'_0 usize, _2: &'_1 usize) -> (usize, Option<usize>)
+= <opaque>
+
+// Full name: core::iter::range::{impl Step for usize}
+impl "impl_Step_for_usize" Step for usize {
+    proof ImpliedClause0: (usize: Clone) = impl_Clone_for_usize
+    proof ImpliedClause1: (usize: PartialOrd<usize>) = impl_PartialOrd_usize_for_usize
+    fn steps_between<'_0_1, '_1_1> = steps_between<'_0_1, '_1_1>
+    fn forward_checked = forward_checked
+    fn forward_overflowing = forward_overflowing
+    fn backward_checked = backward_checked
+    fn backward_overflowing = backward_overflowing
+    non-dyn-compatible
+}
+
+// Full name: core::ops::range::Range
+#[lang_item(Range)]
+pub struct Range<Idx> {
+  start: Idx,
+  end: Idx,
+}
+
+// Full name: core::iter::traits::iterator::Iterator
+#[lang_item(Iterator)]
+#[diagnostic_item("Iterator")]
+pub trait Iterator<Self, Self_Item>
+{
+    fn next<'_0_1>;
+    vtable: core::iter::traits::iterator::Iterator::{vtable}<Self_Item>
+}
+
+// Full name: core::iter::range::{impl Iterator<A> for Range<A>}::next
+pub fn next<'_0, A>(_1: &'_0 mut Range<A>) -> Option<A>
+where
+    TraitClause0: (A: Step),
+    TypeOutlives0: A: '_0,
+= <opaque>
+
+// Full name: core::iter::range::{impl Iterator<A> for Range<A>}
+impl<A> "impl_Iterator_for_Range" Iterator<A> for Range<A>
+where
+    TraitClause0: (A: Step),
+{
+    fn next<'_0_1> = next<'_0_1, A>[TraitClause0]
+    vtable: impl_Iterator_for_Range::{vtable}<A>[TraitClause0]
+}
+
+// Full name: core::iter::traits::collect::{impl IntoIterator<Clause0_Item, I> for I}::into_iter
+pub fn into_iter<I, Clause0_Item>(_1: I) -> I
+where
+    TraitClause0: (I: Iterator<Clause0_Item>),
+= <opaque>
+
+// Full name: repro::nested_scan
+pub fn nested_scan(n: usize, position: usize) -> bool
+{
+    let _0: bool; // return
+    let n: usize; // arg #1
+    let position: usize; // arg #2
+    let _3: bool; // anonymous local
+    let _4: usize; // anonymous local
+    let aligned: bool; // local
+    let _6: Range<usize>; // anonymous local
+    let _7: Range<usize>; // anonymous local
+    let _8: usize; // anonymous local
+    let iter: Range<usize>; // local
+    let _10: Option<usize>; // anonymous local
+    let _11: &'1 mut Range<usize>; // anonymous local
+    let _12: &'2 mut Range<usize>; // anonymous local
+    let r: usize; // local
+    let _14: bool; // anonymous local
+    let _15: usize; // anonymous local
+    let _16: usize; // anonymous local
+    let _17: bool; // anonymous local
+    let _18: usize; // anonymous local
+    let _19: bool; // anonymous local
+
+    storage_live(_0)
+    storage_live(_3)
+    storage_live(_4)
+    _4 = copy n
+    _3 = move _4 == const 0usize
+    if move _3 {
+    } else {
+        storage_dead(_4)
+        storage_dead(_3)
+        loop {
+            storage_live(aligned)
+            aligned = const true
+            fake_read(aligned)
+            storage_live(_6)
+            storage_live(_7)
+            storage_live(_8)
+            _8 = copy n
+            _7 = Range { start: const 0usize, end: move _8 }
+            storage_dead(_8)
+            _6 = into_iter<Range<usize>, usize>[impl_Iterator_for_Range<usize>[impl_Step_for_usize]](move _7)
+            ↳⚡ storage_dead(position)
+                storage_dead(n)
+                unwind_continue
+            storage_dead(_7)
+            storage_live(iter)
+            iter = move _6
+            loop {
+                storage_live(_10)
+                storage_live(_11)
+                storage_live(_12)
+                _12 = &mut iter
+                _11 = &two-phase-mut (*_12)
+                _10 = next<'4, usize>[impl_Step_for_usize](move _11)
+                ↳⚡ storage_dead(position)
+                    storage_dead(n)
+                    unwind_continue
+                storage_dead(_11)
+                match _10 {
+                    Option::None => {
+                        storage_dead(_12)
+                        storage_dead(_10)
+                        storage_dead(iter)
+                        storage_dead(_6)
+                        storage_live(_19)
+                        _19 = copy aligned
+                        if move _19 {
+                            _0 = const true
+                            storage_dead(_19)
+                            break 0
+                        } else {
+                        }
+                        storage_dead(_19)
+                        storage_dead(aligned)
+                        continue 1
+                    },
+                    Option::Some => {
+                    },
+                }
+                storage_live(r)
+                r = copy (_10 as variant Option::Some)._0
+                storage_live(_14)
+                storage_live(_15)
+                _15 = copy position
+                storage_live(_16)
+                _16 = copy r
+                _14 = move _15 == move _16
+                if move _14 {
+                    storage_dead(_16)
+                    storage_dead(_15)
+                    _0 = const false
+                    storage_dead(_14)
+                    storage_dead(r)
+                    storage_dead(_12)
+                    storage_dead(_10)
+                    storage_dead(iter)
+                    storage_dead(_6)
+                    break 0
+                } else {
+                }
+                storage_dead(_16)
+                storage_dead(_15)
+                storage_dead(_14)
+                storage_live(_17)
+                storage_live(_18)
+                _18 = copy position
+                _17 = move _18 != const 0usize
+                if move _17 {
+                    storage_dead(_18)
+                    aligned = const false
+                } else {
+                    storage_dead(_18)
+                }
+                storage_dead(_17)
+                storage_dead(r)
+                storage_dead(_12)
+                storage_dead(_10)
+                continue 0
+            }
+            break 0
+        }
+        storage_dead(aligned)
+        storage_dead(position)
+        storage_dead(n)
+        return
+    }
+    storage_dead(_4)
+    _0 = const false
+    storage_dead(_3)
+    storage_dead(position)
+    storage_dead(n)
+    return
+}
+
+

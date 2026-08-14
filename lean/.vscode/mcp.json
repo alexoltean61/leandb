@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "leanLsp": {
+      "type": "stdio",
+      "command": "/home/stoian/.nix-profile/bin/lean-lsp-mcp",
+      "args": [
+        "--lean-project-path",
+        "${workspaceFolder}"
+      ]
+    }
+  }
+}

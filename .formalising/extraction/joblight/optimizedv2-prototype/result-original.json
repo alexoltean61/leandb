@@ -1,0 +1,31 @@
+{
+  "status": "checked; exact prototype is not cleanly extractable",
+  "full_imdb": {
+    "baseline_rows": 2936093,
+    "prototype_rows": 2936093,
+    "row_count_match": true,
+    "exact_output_bag_match": true,
+    "log": "rowcount.log"
+  },
+  "charon": {
+    "exit_code": 0,
+    "status": "passed",
+    "log": "q46-charon.log"
+  },
+  "aeneas": {
+    "exit_code": 2,
+    "status": "failed",
+    "error": "Unimplemented binary operation",
+    "source": "crate/src/optimizedv2/q46.rs",
+    "line": 18,
+    "expression": "membership[row.0 as usize] = ordinal + 1",
+    "log": "q46-aeneas.log"
+  },
+  "lean": {
+    "status": "not reached"
+  },
+  "source_sha256": "d15184d2ee0d3290c637919482483f8ff3f893b85f2ee58ccb43e7dfbc33af49",
+  "source_repairs": [],
+  "existing_optimizedv2_modified": false,
+  "scope": "Extractability check of the exact prototype; no repair attempted or correctness proof claimed."
+}

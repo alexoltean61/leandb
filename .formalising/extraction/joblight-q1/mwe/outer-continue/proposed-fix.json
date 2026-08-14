@@ -1,0 +1,25 @@
+{
+  "status": "PROPOSED",
+  "category": "B",
+  "route": "equivalence-gate",
+  "section": 1,
+  "source_target": "src/joblight/impl/sort-merge/merge.rs",
+  "source_before_sha256": "94057e56b2a9a0c764f518f63875014a781948990f12847571ec2b822397e24f",
+  "candidate": ".formalising/extraction/joblight-q1/mwe/outer-continue/proposed-merge.rs",
+  "diff": ".formalising/extraction/joblight-q1/mwe/outer-continue/proposed-merge.diff",
+  "gate_packet_section_1": ".formalising/extraction/joblight-q1/equivalence-gate/outer-continue-section-1.md",
+  "mfe": ".formalising/extraction/joblight-q1/mwe/outer-continue/minimal-boolean.rs",
+  "catalog_candidate": ".formalising/extraction/joblight-q1/catalog-candidates/OUTER-CONTINUE-NESTED-RETURN.yaml",
+  "oracle_runs_used": 11,
+  "oracle_budget": 12,
+  "pins": {
+    "aeneas_revision": "7a7f1877748970de106198d786a12e5a247cf193",
+    "charon_revision": "e68dadd56293b3675a1fd7d866cd829aaa02d48e",
+    "aeneas_charon_pin": "e68dadd56293b3675a1fd7d866cd829aaa02d48e"
+  },
+  "candidate_charon_status": 0,
+  "candidate_aeneas_status": 0,
+  "differential_cases": 318916,
+  "applied_to_project": false,
+  "assessment": "The proposal requires a semantic equality judgment about cursor updates and returned duplicate ranges, so its edit form does not satisfy Category A."
+}

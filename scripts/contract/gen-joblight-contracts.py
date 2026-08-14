@@ -1,0 +1,346 @@
+"""Render fixed Lean contracts for the JOB-light SQL catalog."""
+import re
+
+SQL_SOURCE = "src/joblight/joblight_no_agg.sql"
+
+# Each SQL relation maps to an extracted record, a Db vector, and an output field prefix.
+TABLES = {
+  "title": ("Title", "titles", "t"),
+  "cast_info": ("CastInfo", "cast_infos", "ci"),
+  "movie_companies": ("MovieCompanies", "movie_companies", "mc"),
+  "movie_info": ("MovieInfo", "movie_infos", "mi"),
+  "movie_info_idx": ("MovieInfoIdx", "movie_info_idxs", "mi_idx"),
+  "movie_keyword": ("MovieKeyword", "movie_keywords", "mk"),
+}
+IMPLEMENTATIONS = {
+  "nested-loop": "", "hash-join": "HashJoin", "sort-merge": "SortMerge",
+  "optimized": "Optimized",
+}
+SORTS = {"Std.I32": "int", "String": "string"}
+CATALOG_HEADER = f"-- Generated from {SQL_SOURCE} by the JOB-light proof launcher."
+COMPACT_CATALOG_HEADER = f"-- Generated from {SQL_SOURCE} and the extracted compact schema."
+IDENT = r"[a-z_][a-z0-9_]*"
+COLUMN = rf"{IDENT}\.{IDENT}"
+CATALOG_QUERY = re.compile(r"SELECT\s+(.+?)\s+FROM\s+(.+?)\s+WHERE\s+(.+?)\s*;", re.I)
+PREDICATE = re.compile(rf"({COLUMN})\s*([=<>])\s*({COLUMN}|-?[0-9]+)", re.I)
+
+
+def catalog_query(sql):
+  match = CATALOG_QUERY.fullmatch(sql.strip())
+  if not match:
+    raise ValueError("expected a JOB-light SELECT–FROM–WHERE statement")
+  columns, relations, where = match.groups()
+  projection = tuple(col.strip().lower() for col in columns.split(","))
+  if any(not re.fullmatch(COLUMN, col) for col in projection):
+    raise ValueError("SELECT must contain qualified column names")
+
+  tables = {}
+  for relation in relations.split(","):
+    parts = relation.lower().split()
+    if (len(parts) != 2 or parts[0] not in TABLES
+        or not re.fullmatch(IDENT, parts[1])
+        or parts[1] in tables or parts[0] in tables.values()):
+      raise ValueError(f"unsupported or repeated FROM relation: {relation.strip()}")
+    table, alias = parts
+    tables[alias] = table
+
+  predicates = []
+  for condition in re.split(r"\s+AND\s+", where, flags=re.I):
+    predicate = PREDICATE.fullmatch(condition.strip())
+    if not predicate:
+      raise ValueError(f"unsupported WHERE predicate: {condition}")
+    left, op, right = predicate.groups()
+    predicates.append((left.lower(), op, right.lower()))
+  return projection, tables, predicates
+
+
+def extracted_records(source, entry):
+  """Read record fields and the input and result types of the Lean wrapper."""
+  records = {}
+  for record in re.finditer(
+    r"(?m)^structure ([\w.]+) where\n((?:  \w+ : [^\n]+\n)+)", source
+  ):
+    records[record[1]] = dict(re.findall(r"(?m)^  (\w+) : (.+)$", record[2]))
+  local_name = entry.split(".", 1)[1]
+  wrapper = re.search(rf"(?m)^def {re.escape(local_name)}[ \t]*\n([^=]*?)\s+:=", source)
+  database = re.search(r"\(\w+\s*:\s*([\w.]+)\)", wrapper[1]) if wrapper else None
+  result = re.search(r"Result\s*\(alloc\.vec\.Vec\s+((?:\w+\.)+Row\w+)\)", wrapper[1]) if wrapper else None
+  if not database or not result or database[1] not in records or result[1] not in records:
+    raise ValueError("cannot identify the concrete result row or Db fields in Generated.lean")
+  return records, database[1], result[1]
+
+
+def sql_formula(projection, tables, predicates, fields):
+  """Bind joined columns to the same FOL variable and retain strict inequalities."""
+  sorts = {}
+  for alias, name in tables.items():
+    for column, sort in fields[name].items():
+      if sort not in SORTS:
+        raise ValueError(f"unsupported extracted column type {name}.{column}: {sort}")
+      sorts[f"{alias}.{column}"] = SORTS[sort]
+
+  # Every column is initially a distinct variable. Equality joins merge classes.
+  variables = {column: column for column in sorts}
+
+  def representative(column):
+    while column != variables[column]:
+      column = variables[column]
+    return column
+
+  for left, op, right in predicates:
+    if left not in sorts:
+      raise ValueError(f"unknown SQL column {left}")
+    if "." in right:
+      if right not in sorts or sorts[left] != sorts[right]:
+        raise ValueError(f"unknown or incompatible SQL column {right}")
+      if op == "=":
+        variables[representative(right)] = representative(left)
+      elif sorts[left] != "int":
+        raise ValueError("ordered comparisons require integer columns")
+    elif sorts[left] != "int" or not -(2**31) <= int(right) < 2**31:
+      raise ValueError(f"integer literal {right} does not fit the type of {left}")
+  if any(column not in sorts for column in projection):
+    raise ValueError("SELECT references a missing extracted column")
+
+  projected = {representative(column) for column in projection}
+  constants = {}
+  constraints = []
+  for left, op, right in predicates:
+    variable = representative(left)
+    if "." in right:
+      if op != "=":
+        constraints.append((variable, op, representative(right)))
+    elif op == "=" and variable not in projected and variable not in constants:
+      constants[variable] = right
+    else:
+      constraints.append((variable, op, right))
+
+  def operand(term):
+    if term in constants:
+      return constants[term]
+    if term in sorts:
+      return f"{term}: {sorts[term]}"
+    return term
+
+  comparisons = [
+    f"{operand(left)} {op} {operand(right)}" for left, op, right in constraints
+  ]
+
+  atoms = []
+  for alias, name in tables.items():
+    args = [representative(f"{alias}.{column}") for column in fields[name]]
+    atoms.append(f"Rel.{name}({', '.join(constants.get(arg, arg) for arg in args)})")
+  selected = ", ".join(f"{representative(col)}: {sorts[col]}" for col in projection)
+  return selected, " ∧\n    ".join(atoms + comparisons)
+
+
+def render_catalog(query, implementation, lean_module, namespace, entry, sql, source):
+  if implementation not in IMPLEMENTATIONS:
+    raise ValueError(f"unknown catalog implementation {implementation}")
+  projection, tables, predicates = catalog_query(sql)
+  records, db_type, output_type = extracted_records(source, entry)
+  if db_type != "schema.Db":
+    raise ValueError("full-row wrapper must take schema.Db")
+  row_type = output_type.rsplit(".", 1)[1]
+  fields = {}
+  abstractions = []
+  database = []
+  for name in tables.values():
+    row, vector, _ = TABLES[name]
+    if f"schema.{row}" not in records or records[db_type].get(vector) != f"alloc.vec.Vec schema.{row}":
+      raise ValueError(f"extracted Db does not contain the expected {name} vector")
+    fields[name] = records[f"schema.{row}"]
+    mapped = ", ".join(f"↟x.{field}" for field in fields[name])
+    abstractions.append(f"instance : RecordAbs {row} Rel.{name} where\n  abs x := ⟨{mapped}⟩")
+    database.append(f"    | .{name} => ↟db.{vector}")
+
+  spec_namespace = f"Joblight{IMPLEMENTATIONS[implementation]}Q{query}"
+  spec = render_sql_spec(query, lean_module, namespace, spec_namespace, "Db",
+    output_type, records[output_type], projection, tables,
+    sql_formula(projection, tables, predicates, fields), fields, abstractions, database)
+  fol = f"q{query}_fol"
+  bounds = " *\n    ".join(f"db.{TABLES[name][1]}.val.length" for name in tables.values())
+  contract = f"""{CATALOG_HEADER}
+import VerifiedBespoke.Correctness
+import {lean_module}.Spec
+
+-- Proof solution: {spec_namespace}.q{query}_solution
+open Aeneas Aeneas.Std
+open scoped {spec_namespace}
+
+namespace {spec_namespace}.ProofContract
+
+abbrev ExpectedSolution :=
+  letI : DBAbs {namespace}.schema.Db := {spec_namespace}.instDBAbsDb
+  letI : RecordAbs {namespace}.{output_type} {spec_namespace}.{fol} :=
+    {spec_namespace}.instRecordAbs{row_type}QueryQ{query}_fol
+  CorrectnessSolution {entry} {spec_namespace}.{fol}
+
+def expectedHyp (db : {namespace}.schema.Db) : Prop :=
+  {bounds} ≤ Usize.max
+
+end {spec_namespace}.ProofContract
+"""
+  return spec, contract
+
+
+def render_sql_spec(query, lean_module, namespace, spec_namespace, db_type,
+    output_type, output_fields, projection, tables, query_formula, fields, abstractions, database,
+    capacity=""):
+  output_namespace, row_type = output_type.rsplit(".", 1)
+  selected, formula = query_formula
+  projected_fields = [
+    f"{TABLES[tables[alias]][2]}_{column}"
+    for alias, column in (col.split(".") for col in projection)
+  ]
+  if list(output_fields) != projected_fields:
+    raise ValueError(f"SQL projection disagrees with the extracted {row_type} fields")
+
+  fol = f"q{query}_fol"
+  relations = "\n".join(f"  | {name}" for name in tables.values())
+  attributes = []
+  for name in tables.values():
+    attrs = ", ".join(
+      f'⟨"{field}", .{"integer" if sort == "Std.I32" else "string"}⟩'
+      for field, sort in fields[name].items()
+    )
+    attributes.append(f"    | .{name} =>\n      [{attrs}]")
+  output_abstraction = ", ".join(f"↟r.{field}" for field in projected_fields)
+  attr_cases = "\n".join(attributes)
+  record_instances = "".join(f"{abstraction}\n\n" for abstraction in abstractions)
+  database_cases = "\n".join(database)
+  header = COMPACT_CATALOG_HEADER if capacity else CATALOG_HEADER
+  return f"""{header}
+import VerifiedBespoke.Abstraction
+import {lean_module}.Generated
+
+open Aeneas Aeneas.Std {namespace}.{output_namespace}
+
+namespace {spec_namespace}
+
+inductive Rel where
+{relations}
+deriving DecidableEq, Fintype
+
+scoped instance : Schema where
+  Rel := Rel
+  attrs
+{attr_cases}
+
+scoped instance : HasSorts Rel where
+  sorts R := Schema.sorts R
+
+def {fol} : Query :=
+  {{{{ ({selected}) |
+    {formula} }}}}
+
+{record_instances}instance instRecordAbs{row_type}QueryQ{query}_fol : RecordAbs {row_type} {fol} where
+  abs r := ⟨{output_abstraction}⟩
+
+instance instDBAbsDb : DBAbs {db_type} where
+  abs db := Database.mk fun
+{database_cases}
+
+{capacity}end {spec_namespace}
+"""
+
+
+def compact_relation(name, records, db_type):
+  _, vector, _ = TABLES[name]
+  db = records[db_type]
+  # The optimized CSV loaders use a scalar for <table>_ids and store pairs as
+  # (movie_id, row id). Named records carry their column names in the extraction.
+  if db.get(f"{name}_ids") == "alloc.vec.Vec Std.I32" and vector not in db:
+    return f"{name}_ids", {"id": "Std.I32"}, {"id": ""}
+  item = db.get(vector, "").removeprefix("alloc.vec.Vec ")
+  if item == "(Std.I32 × Std.I32)" and name != "title":
+    return vector, dict.fromkeys(("movie_id", "id"), "Std.I32"), {"movie_id": ".1", "id": ".2"}
+  if item in records:
+    fields = records[item]
+    return vector, fields, {field: f".{field}" for field in fields}
+  raise ValueError(f"unrecognized compact storage for SQL relation {name}")
+
+
+def compact_capacity(tables, predicates, vectors, accessors, db_type):
+  """Count bag rows for the catalog's title-centered equijoins, including duplicates."""
+  title = next((alias for alias, name in tables.items() if name == "title"), None)
+  if title is None:
+    raise ValueError("compact answer capacity requires a title-centered equijoin")
+  leaves = [alias for alias in tables if alias != title]
+  expected = {frozenset((f"{title}.id", f"{alias}.movie_id")) for alias in leaves}
+  joins = set()
+  filters = {alias: [] for alias in tables}
+  for left, op, right in predicates:
+    alias, column = left.split(".")
+    if "." in right:
+      if op != "=":
+        raise ValueError("compact answer capacity requires equality joins")
+      joins.add(frozenset((left, right)))
+    else:
+      row = "titleRow" if alias == title else "row"
+      filters[alias].append(f"({row}{accessors[tables[alias]][column]}).val {op} ({right})")
+  if joins != expected:
+    raise ValueError("compact answer capacity requires joins from title.id to each movie_id")
+
+  lengths = " ∧\n  ".join(f"db.{field}.val.length < Usize.max" for field in vectors.values())
+  products = []
+  for alias in leaves:
+    name = tables[alias]
+    match_key = f"row{accessors[name]['movie_id']} = titleRow{accessors['title']['id']}"
+    condition = " ∧ ".join([match_key, *filters[alias]])
+    products.append(f"(db.{vectors[name]}.val.filter fun row => decide ({condition})).length")
+  if filters[title]:
+    condition = " ∧ ".join(filters[title])
+    product = " *\n      ".join(products) or "1"
+    count = f"if {condition} then\n      {product}\n    else 0"
+  else:
+    count = " *\n    ".join(products) or "1"
+  return f"""def InputCapacity (db : {db_type}) : Prop :=
+  {lengths}
+
+/-- Count matching rows with SQL bag multiplicities before abstraction to a set. -/
+def answerCount (db : {db_type}) : Nat :=
+  (db.{vectors["title"]}.val.map fun titleRow =>
+    {count}).sum
+
+def AnswerCapacity (db : {db_type}) : Prop :=
+  answerCount db ≤ Usize.max
+
+"""
+
+
+def render_compact_catalog(query, implementation, lean_module, namespace, entry, sql, source):
+  projection, tables, predicates = catalog_query(sql)
+  records, db_type, output_type = extracted_records(source, entry)
+  db_type_name = f"{namespace}.{db_type}"
+  fields, vectors, accessors = {}, {}, {}
+  database = []
+  for name in tables.values():
+    vectors[name], fields[name], accessors[name] = compact_relation(name, records, db_type)
+    values = [f"↟row{suffix}" for suffix in accessors[name].values()]
+    mapped = values[0] if len(values) == 1 else f"⟨{', '.join(values)}⟩"
+    database.append(f"    | .{name} => List.toFinset (db.{vectors[name]}.val.map fun row => {mapped})")
+  formula = sql_formula(projection, tables, predicates, fields)
+  capacity = compact_capacity(tables, predicates, vectors, accessors, db_type_name)
+  spec_namespace = f"JoblightCompactRowQ{query}_{implementation.replace('-', '_')}"
+  spec = render_sql_spec(query, lean_module, namespace, spec_namespace, db_type_name,
+    output_type, records[output_type], projection, tables, formula, fields, [], database, capacity)
+  fol = f"q{query}_fol"
+  contract = f"""{COMPACT_CATALOG_HEADER}
+import VerifiedBespoke.Correctness
+import {lean_module}.Spec
+
+-- Proof solution: {spec_namespace}.q{query}_solution
+open Aeneas Aeneas.Std {spec_namespace}
+open scoped {spec_namespace}
+
+namespace {spec_namespace}.ProofContract
+
+abbrev ExpectedSolution := CorrectnessSolution {entry} {fol}
+
+def expectedHyp (db : {db_type_name}) : Prop :=
+  InputCapacity db ∧ AnswerCapacity db
+
+end {spec_namespace}.ProofContract
+"""
+  return spec, contract

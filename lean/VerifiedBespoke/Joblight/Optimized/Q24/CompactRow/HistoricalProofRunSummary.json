@@ -1,0 +1,61 @@
+{
+  "implementation": "optimizedv4",
+  "query": 24,
+  "model": "gpt-6.2-sol",
+  "reasoning_effort": "medium",
+  "mode": "codex",
+  "contract_verified": true,
+  "started_at_utc": "2026-12-06T20:36:49.125851+00:00",
+  "proof_existed_at_start": false,
+  "theorem": "JoblightCompactRowQ24_optimizedv4.q24_spec",
+  "extraction_verified": true,
+  "proof_verified": true,
+  "codex_exit_code": 0,
+  "extraction_seconds": {
+    "charon": 2.872038386762142,
+    "aeneas": 2.0703285709023476
+  },
+  "input_layout": "CompactRow",
+  "lean_mcp": false,
+  "publication": "committed",
+  "sandbox_verified": true,
+  "codex_started": true,
+  "extraction_axioms": {
+    "joblight_compact_optimizedv4_q24.optimizedv4.q24.q24_compact": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ]
+  },
+  "axioms": {
+    "joblight_compact_optimizedv4_q24.optimizedv4.q24.q24_compact": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "JoblightCompactRowQ24_optimizedv4.q24_spec": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ]
+  },
+  "proof_commit": "c9cfa87ab34d68290805bfb77498be6560997c91",
+  "input_tokens": 5312987,
+  "cached_input_tokens": 5189349,
+  "output_tokens": 24005,
+  "reasoning_output_tokens": 1935,
+  "cache_write_input_tokens": 123470,
+  "usage_events": 1,
+  "elapsed_seconds": 518.446,
+  "estimated_cost_usd": 1.0679959,
+  "cost_basis": "Standard short-context text-token estimate using reported usage",
+  "pricing_usd_per_million": {
+    "input": 2.0,
+    "cached_input": 0.1,
+    "cache_write_input": 2.5,
+    "output": 10.0
+  },
+  "pricing_url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+  "agent_timing_source": "Time from opening the empty codex.log to the last write of events.jsonl",
+  "agent_seconds": 368.207
+}

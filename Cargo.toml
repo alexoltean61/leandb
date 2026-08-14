@@ -1,0 +1,14 @@
+[package]
+name = "verified-bespoke"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+
+[lib]
+name = "joblight"
+path = "src/joblight/impl/lib.rs"
+
+[[bin]]
+name = "verified-bespoke"
+path = "src/main.rs"

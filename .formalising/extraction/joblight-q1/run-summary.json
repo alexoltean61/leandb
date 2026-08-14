@@ -1,0 +1,23 @@
+{
+  "target": "src/joblight/impl/sort-merge/q1.rs",
+  "status": "complete",
+  "charon": "passed",
+  "aeneas": "passed; concrete query and shared helper bodies",
+  "lean": "passed",
+  "repair": "M001; user-approved helper factoring",
+  "ratification_packet": ".formalising/extraction/joblight-q1/equivalence-gate/outer-continue.md",
+  "rust_validation": {
+    "q1_tests": 4,
+    "duckdb_e2e_tests": 17,
+    "full_imdb_q1_rows": 715
+  },
+  "proof_limit": "The existing nested-loop Q1 theorem still builds; sort-merge correctness is not proved.",
+  "full_workload": "Separate sequential run still in progress; inspect results/extraction/joblight/sort-merge/progress.json",
+  "full_workload_snapshot": {
+    "status": "running",
+    "current_query": 9,
+    "completed_queries": 8,
+    "total_queries": 70
+  },
+  "artifact": "lean/VerifiedBespoke/Joblight/SortMerge/Q1/Generated.lean"
+}

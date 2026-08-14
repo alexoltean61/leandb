@@ -1,0 +1,45 @@
+--- a/src/optimizedv2/q46.rs
++++ b/src/optimizedv2/q46.rs
+@@ -11,9 +11,20 @@
+     let mut rows = Vec::new();
+     let mut present = filled(index.len(), 0);
+     if index.is_dense() {
+-        let largest = seed_rows.iter().map(|r| r.0).max().unwrap_or(0) as usize;
++        let mut largest = 0;
++        if seed_rows.len() > 0 {
++            largest = seed_rows[0].0;
++            for i in 1..seed_rows.len() {
++                let key = seed_rows[i].0;
++                if key > largest {
++                    largest = key;
++                }
++            }
++        }
++        let largest = largest as usize;
+         let mut membership = filled(largest + 1, 0);
+-        for row in seed_rows {
++        for i in 0..seed_rows.len() {
++            let row = &seed_rows[i];
+             if let Some(ordinal) = index.lookup(row.0) {
+                 if candidates[ordinal] != 0 {
+                     let code = ordinal + 1;
+@@ -21,7 +32,8 @@
+                 }
+             }
+         }
+-        for row in &db.cast_infos {
++        for i in 0..db.cast_infos.len() {
++            let row = &db.cast_infos[i];
+             if row.movie_id >= 0 && (row.movie_id as usize) < membership.len() {
+                 let code = membership[row.movie_id as usize];
+                 if code != 0 {
+@@ -31,7 +43,8 @@
+             }
+         }
+     } else {
+-        for row in &db.cast_infos {
++        for i in 0..db.cast_infos.len() {
++            let row = &db.cast_infos[i];
+             if let Some(ordinal) = index.lookup(row.movie_id) {
+                 if candidates[ordinal] != 0 {
+                     rows.push((row.movie_id, row.id));

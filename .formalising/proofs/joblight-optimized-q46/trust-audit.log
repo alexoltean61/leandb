@@ -1,0 +1,7 @@
+'JoblightOptimizedQ46.index_new_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'JoblightOptimizedQ46.build_plan_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'JoblightOptimizedQ46.execute_spec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'JoblightOptimizedQ46.executeRows_length_eq_answerCount' depends on axioms: [propext, Classical.choice, Quot.sound]
+'JoblightOptimizedQ46.q46_correct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'JoblightOptimizedQ46.q46_correct_of_planCapacity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'JoblightOptimizedQ46.q46_correct_of_product' depends on axioms: [propext, Classical.choice, Quot.sound]

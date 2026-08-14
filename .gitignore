@@ -1,0 +1,6 @@
+.venv
+target/
+__pycache__/
+/data/
+/e2e/target/
+/results/

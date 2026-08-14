@@ -1,0 +1,74 @@
+# LeanDB: Agentic Translation-Validation for Synthesized Query Engines
+
+This is the official repository of our paper on verifying synthesized Rust implementations of SQL queries. 
+
+We use the [JOBlight](https://github.com/andreaskipf/learnedcardinalities) benchmark on the [IMDb dataset](https://github.com/viktorleis/job).
+
+## Setup
+
+Let's setup the required tools (Lean, Aeneas, Charon):
+
+```sh
+./scripts/setup/setup.sh
+```
+
+Please ensure that `$PATH` is up-to-date:
+
+```
+export PATH="${ELAN_HOME:-$HOME/.elan}/bin:${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+```
+
+## Data
+
+Download and extract the IMDb dataset from the repository root.
+
+```sh
+./scripts/data/download-imdb.sh
+```
+
+The script writes the CSVs to `data/imdb/sf1/`.
+
+## Synthesized Rust Implementations
+
+At this point, you can provide your custom Rust implementations for the queries. Alternatively, we already provide implementations of several methods, including [nested-loop joins](src/joblight/impl/nested-loop/), [hash joins](src/joblight/impl/hash-join/), and an [optimized variant](src/joblight/impl/optimized/), using semi-join reduction that is faster than (in-memory) DuckDB.
+
+## Verification
+
+### Setup
+
+We will be using Codex CLI to complete the Lean proof (you'll be requested to provide an API key once the implementation has been extracted):
+
+```
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+```
+
+Please also run `export PATH="$HOME/.local/bin:$PATH"`, if needed.
+
+On Linux, Codex uses [`bubblewrap`](https://github.com/containers/bubblewrap) to
+protect the specification and contract files:
+
+```sh
+./scripts/setup/bwrap.sh
+```
+
+On Ubuntu 24.04, this also installs and loads the Bubblewrap [`AppArmor` profile](https://apparmor.net/profiles/)
+when user namespaces are restricted. In particular, it checks that a sandbox can start and
+keeps the system-wide `AppArmor` restriction enabled.
+
+### Example
+
+The following proves Q61's optimized implementation correct:
+
+```sh
+python3 scripts/proof/prove-joblight.py --implementation optimized --query 61
+```
+
+Add `--check-only` to build and audit the checked-in proof without starting Codex.
+
+## Citation
+
+Please cite our work as:
+
+```
+tba
+```

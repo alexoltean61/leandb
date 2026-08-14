@@ -1,0 +1,12 @@
+id: OUTER-CONTINUE-NESTED-RETURN
+layer: aeneas
+signature: "Continue to outer loops are not supported yet (PrePasses.ml:656; reconstructed LLBC continuation in a nested early-return scan)"
+trigger: "An outer retry loop containing a nested scan with an early return, a pre-loop early return, and a distinct post-scan return can reconstruct to an outer-loop Continue even without explicit labeled continue in Rust."
+category: B
+recipe: "diagnose+gate -- extract the exhaustion scan and per-key alignment scan into private helpers, preserving statement and cursor-update order; propagate the helper result in the outer loop. Use len() == 0 instead of Vec::is_empty when the latter is an unknown external in the pinned model."
+coverage_impact: none
+outcome_kinds: [gate]
+evidence: ".formalising/extraction/joblight-q1/mwe/outer-continue/minimal-boolean.rs reproduces PrePasses.ml:656 with exit 1. The archived runs under results/extraction/joblight-q1/mwe/outer-continue/ record the failure and the successful candidate with concrete target and helper bodies."
+pin_context: "Observed with aeneas 7a7f1877748970de106198d786a12e5a247cf193; charon e68dadd56293b3675a1fd7d866cd829aaa02d48e; Aeneas charon-pin e68dadd56293b3675a1fd7d866cd829aaa02d48e (all read locally)."
+status: candidate
+provenance: "JOB-light shared sort-merge cursor alignment; bounded local shrink-then-grow search, 11/12 oracle runs; no upstream issue asserted."

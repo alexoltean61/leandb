@@ -1,0 +1,9 @@
+import VerifiedBespoke.Joblight.Optimized.V1.Q46.Correctness
+
+#print axioms JoblightOptimizedQ46.index_new_spec
+#print axioms JoblightOptimizedQ46.build_plan_spec
+#print axioms JoblightOptimizedQ46.execute_spec
+#print axioms JoblightOptimizedQ46.executeRows_length_eq_answerCount
+#print axioms JoblightOptimizedQ46.q46_correct
+#print axioms JoblightOptimizedQ46.q46_correct_of_planCapacity
+#print axioms JoblightOptimizedQ46.q46_correct_of_product

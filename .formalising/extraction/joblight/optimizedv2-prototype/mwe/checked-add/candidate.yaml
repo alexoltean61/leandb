@@ -1,0 +1,12 @@
+id: CHECKED-ADD-CROSS-INDEX-CALL
+layer: aeneas
+signature: "Unimplemented binary operation when a checked scalar addition result crosses an IndexMut call"
+trigger: "An indexed Vec assignment has checked usize addition on its RHS; a standalone scalar addition translates"
+category: B
+recipe: "diagnose+gate -- bind the checked RHS to a fresh scalar local before indexed assignment; retain overflow checks and concrete bodies"
+coverage_impact: none
+outcome_kinds: [gate]
+evidence: "original.rs; original/repro.llbc; oracle-results.md: original Charon0/Aeneas1 with Unimplemented binary operation; scalar0/0 and proposed0/0"
+pin_context: "Aeneas 7a7f1877748970de106198d786a12e5a247cf193; charon-pin and Charon HEAD e68dadd56293b3675a1fd7d866cd829aaa02d48e; re-read during reproduction; parent cache preflight refreshed"
+status: candidate
+provenance: "Q46 prototype dense membership assignment; three standalone shrink/control/grow variants; local M002 precedent; no shipped catalog match"

@@ -1,0 +1,15 @@
+name = "VerifiedBespoke"
+version = "0.1.0"
+defaultTargets = ["verifiedbespoke"]
+
+[[lean_lib]]
+name = "VerifiedBespoke"
+
+[[lean_exe]]
+name = "verifiedbespoke"
+root = "Main"
+
+[[require]]
+name = "aeneas"
+git = { url = "https://github.com/AeneasVerif/aeneas", subDir = "backends/lean" }
+rev = "7a7f1877748970de106198d786a12e5a247cf193"

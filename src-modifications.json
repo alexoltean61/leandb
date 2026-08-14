@@ -1,0 +1,117 @@
+{
+  "baseline": {
+    "file": ".formalising/extraction/joblight-q1/mwe/outer-continue/original-merge.rs",
+    "sha256": "94057e56b2a9a0c764f518f63875014a781948990f12847571ec2b822397e24f",
+    "note": "New local implementation; baseline is the reviewed pre-repair source snapshot, not an upstream Rust revision."
+  },
+  "pin_context": {
+    "aeneas": "7a7f1877748970de106198d786a12e5a247cf193",
+    "charon": "e68dadd56293b3675a1fd7d866cd829aaa02d48e",
+    "drift": false
+  },
+  "modifications": [
+    {
+      "id": "M001",
+      "file": "src/joblight/impl/sort-merge/merge.rs",
+      "classification": "B",
+      "description": "Factor exhaustion/alignment checks into concrete helpers; use modeled Vec len for empty check.",
+      "ratification_token": "user-2026-12-02-apply-outer-continue"
+    },
+    {
+      "id": "M002",
+      "file": "src/joblight/impl/optimized/join.rs",
+      "classification": "B",
+      "description": "Bind the checked cursor increment to a temporary before indexed assignment; preserve checks and evaluation order.",
+      "ratification_token": "user-try-checked-add-temporary-2026-12-03"
+    },
+    {
+      "id": "M003",
+      "file": "src/joblight/impl/optimized/v4/q24.rs",
+      "classification": "B",
+      "description": "Bind the checked Q24 group-code addition before the indexed assignment.",
+      "ratification_token": "user-approve-q24-checked-group-code"
+    },
+    {
+      "id": "M004",
+      "file": "src/joblight/impl/optimized/v4/q30.rs",
+      "classification": "B",
+      "description": "Use indexed dense Q30 loops with separate bounds and uniqueness scans.",
+      "ratification_token": "user-accept-q30-compact-indexed-loops"
+    }
+  ],
+  "hunks": [
+    {
+      "hunk": "@@ -57,14 +57,12 @@",
+      "modification": "M001",
+      "classification": "B",
+      "equivalence_packet": ".formalising/extraction/joblight-q1/equivalence-gate/outer-continue.md",
+      "ratification_token": "user-2026-12-02-apply-outer-continue"
+    },
+    {
+      "hunk": "@@ -72,18 +70,10 @@",
+      "modification": "M001",
+      "classification": "B",
+      "equivalence_packet": ".formalising/extraction/joblight-q1/equivalence-gate/outer-continue.md",
+      "ratification_token": "user-2026-12-02-apply-outer-continue"
+    },
+    {
+      "hunk": "@@ -97,3 +87,28 @@",
+      "modification": "M001",
+      "classification": "B",
+      "equivalence_packet": ".formalising/extraction/joblight-q1/equivalence-gate/outer-continue.md",
+      "ratification_token": "user-2026-12-02-apply-outer-continue"
+    },
+    {
+      "hunk": "@@ -161,7 +161,8 @@",
+      "modification": "M002",
+      "classification": "B",
+      "equivalence_packet": ".formalising/extraction/joblight/optimized/equivalence-gate/checked-add-cross-index-call.md",
+      "ratification_token": "user-try-checked-add-temporary-2026-12-03"
+    },
+    {
+      "hunk": "@@ -34,7 +34,8 @@",
+      "modification": "M003",
+      "classification": "B",
+      "equivalence_packet": ".formalising/extraction/joblight/optimizedv4/compact/q24/equivalence-gate/checked-group-code.md",
+      "ratification_token": "user-approve-q24-checked-group-code"
+    },
+    {
+      "hunk": "@@ -31,57 +31,88 @@",
+      "modification": "M004",
+      "classification": "B",
+      "equivalence_packet": ".formalising/extraction/joblight/optimizedv4/compact/q30/equivalence-gate/checked-dense-loops.md",
+      "ratification_token": "user-accept-q30-compact-indexed-loops"
+    },
+    {
+      "hunk": "@@ -91,11 +122,17 @@",
+      "modification": "M004",
+      "classification": "B",
+      "equivalence_packet": ".formalising/extraction/joblight/optimizedv4/compact/q30/equivalence-gate/checked-dense-loops.md",
+      "ratification_token": "user-accept-q30-compact-indexed-loops"
+    },
+    {
+      "hunk": "@@ -214,12 +251,12 @@",
+      "modification": "M004",
+      "classification": "B",
+      "equivalence_packet": ".formalising/extraction/joblight/optimizedv4/compact/q30/equivalence-gate/checked-dense-loops.md",
+      "ratification_token": "user-accept-q30-compact-indexed-loops"
+    }
+  ],
+  "additional_baselines": [
+    {
+      "modification": "M002",
+      "file": ".formalising/extraction/joblight/optimized/mwe/checked-add/original-optimized-join.rs",
+      "sha256": "fea1ccf764640f2b4d00267b5f65a0bce05a3b0ff531e38a13acf520c4267a68"
+    },
+    {
+      "modification": "M003",
+      "file": ".formalising/extraction/joblight/optimizedv4/compact/q24/mwe/checked-group-code/original-q24.rs",
+      "sha256": "c1c6979febd713c2b0de5b86ee6978be99a7a6f84ccd9ddb9757f28a35b5d2b3"
+    },
+    {
+      "modification": "M004",
+      "file": ".formalising/extraction/joblight/optimizedv4/compact/q30/mwe/checked-dense-loops/original-q30.rs",
+      "sha256": "598d110db3a32b99d85f40c3f63a467d4592242e306465b0b9902bfe313c66a8"
+    }
+  ]
+}

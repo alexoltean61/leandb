@@ -1,0 +1,12 @@
+{
+  "target": "/home/stoian/sound-olap/.formalising/extraction/joblight/optimizedv2-prototype/crate/src/optimizedv2/q46.rs",
+  "shape": "file",
+  "coverage": "all reachable helpers, including dense and sparse branches",
+  "aeneas": "7a7f1877748970de106198d786a12e5a247cf193",
+  "charon": "e68dadd56293b3675a1fd7d866cd829aaa02d48e",
+  "lean_dependency": "7a7f1877748970de106198d786a12e5a247cf193",
+  "aeneas_distance_from_anchor": "0\t0",
+  "charon_distance_from_pin": "0\t0",
+  "prototype_sha256": "d15184d2ee0d3290c637919482483f8ff3f893b85f2ee58ccb43e7dfbc33af49",
+  "source_repairs": []
+}

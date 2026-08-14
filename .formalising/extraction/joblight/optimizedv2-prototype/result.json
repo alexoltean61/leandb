@@ -1,0 +1,56 @@
+{
+  "status": "completed",
+  "source": "crate/src/optimizedv2/q46.rs",
+  "source_sha256": "70aaad0046c41305a5129efeabaca19f3c19d742437d4538684351b02d2f03a5",
+  "full_imdb": {
+    "baseline_rows": 2936093,
+    "prototype_rows": 2936093,
+    "row_count_match": true,
+    "exact_output_bag_match": true,
+    "log": "rowcount-proposed-loops.log",
+    "tested_source_sha256": "70aaad0046c41305a5129efeabaca19f3c19d742437d4538684351b02d2f03a5"
+  },
+  "regressions": {
+    "passed": 3,
+    "log": "regression-proposed-loops.log",
+    "includes": "duplicates, strict years, signed extremes, 300 randomized small databases, alternate const parameters, cast filtering and missing cast"
+  },
+  "repair_failure_order_test": {
+    "passed": 1,
+    "log": "mwe/checked-add/failure-order.log"
+  },
+  "charon": {
+    "exit_code": 0,
+    "log": "q46-charon.log"
+  },
+  "aeneas": {
+    "exit_code": 0,
+    "log": "q46-aeneas.log"
+  },
+  "lean": {
+    "exit_code": 0,
+    "log": "q46-lean.log",
+    "module": "VerifiedBespoke.Joblight.Optimized.V2Prototype.Q46.Generated",
+    "toolchain": "leanprover/lean4:v4.31.0"
+  },
+  "coverage": {
+    "all_reachable_helpers": true,
+    "dense_and_sparse": true,
+    "new_generated_axioms": 0,
+    "new_generated_opaque_definitions": 0,
+    "generated_sorry": 0,
+    "generated_code_manually_edited": false,
+    "note": "This checks the generated query module; existing Aeneas library sorry warnings are unchanged."
+  },
+  "source_repairs": [
+    "P001: scalar temporary for checked ordinal addition before membership store",
+    "P002: concrete indexed maximum and traversal loops instead of iterator adapters"
+  ],
+  "records": "crate/src-modifications.diff, .json, .md, src-assumptions.md",
+  "gate_records": [
+    "equivalence-gate/checked-add-membership.md",
+    "equivalence-gate/indexed-loops.md"
+  ],
+  "existing_optimizedv2_modified": false,
+  "scope": "Repaired prototype only; full IMDb exact bag agreement is testing evidence, not a formal query correctness proof. Extraction and Lean typechecking passed with concrete required bodies."
+}

@@ -1,0 +1,12 @@
+id: CHECKED-ADD-CROSS-INDEX-CALL
+layer: aeneas
+signature: "Unimplemented binary operation: AddChecked when its checked result crosses an IndexMut call"
+trigger: "An indexed assignment has a checked scalar addition on its RHS; the integer projection is consumed after the indexing call"
+category: B
+recipe: "diagnose+gate -- bind the checked RHS to a fresh local before indexed assignment; retain overflow checking and concrete bodies"
+coverage_impact: none
+outcome_kinds: [gate]
+evidence: ".formalising/extraction/joblight/optimized/mwe/checked-add/original.rs; original has AddChecked and Aeneas exit2, proposed has Add(Panic) and exit0"
+pin_context: "Aeneas 7a7f1877748970de106198d786a12e5a247cf193; Charon e68dadd56293b3675a1fd7d866cd829aaa02d48e; project pins match"
+status: candidate
+provenance: "Optimized Q46 contiguous CSR scatter; bounded three-run standalone isolation at the recorded pins"
