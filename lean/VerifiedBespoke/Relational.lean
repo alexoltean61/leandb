@@ -1,10 +1,7 @@
 import VerifiedBespoke.Relational.Basic
-import VerifiedBespoke.Relational.Tuple
-import VerifiedBespoke.Relational.Plan
 import VerifiedBespoke.Relational.FOLSyntax
 import VerifiedBespoke.Relational.ActiveDomain
 import VerifiedBespoke.Relational.Assignment
 import VerifiedBespoke.Relational.FOLSemantics
 import VerifiedBespoke.Relational.FOLNotation
-import VerifiedBespoke.Relational.Eval
-import VerifiedBespoke.Relational.EvalCorrect
+import VerifiedBespoke.Relational.QueryOutput

@@ -49,6 +49,15 @@ instance : DBAbs Db where
     | .movie_info_idx => ↟db.movie_info_idxs
     | .movie_keyword => ↟db.movie_keywords
 
+private theorem q1_rel_bound (D : Database) (η : Assignment) (dom)
+    (hs : q1_fol.form.sat' D η dom) :
+    ∀ a ∈ q1_fol.form.atoms, η.evalT a.terms ∈ D.fact a.rel := by
+  simp [q1_fol, Form.and, Form.not, Form.sat'] at hs
+  simp only [q1_fol, Form.atoms, List.mem_append, List.mem_singleton,
+    List.not_mem_nil, or_false]
+  intro a ha
+  rcases ha with rfl | rfl | rfl <;> tauto
+
 private theorem i32_eq_iff (a b : I32) : a = b ↔ a.val = b.val := by scalar_tac
 
 /-- Soundness and completeness against the existing FOL semantics, via concrete witnesses. -/
@@ -59,23 +68,27 @@ theorem mem_q1_output_iff (db : Db) (r : DBTuple (sorts q1_fol)) :
           mc.company_type_id = 2#i32 ∧ t.id = mc.movie_id ∧
           t.id = mi.movie_id ∧ mi.info_type_id = 112#i32 ∧
           (mc.id.val, t.id.val, mi.id.val) = r := by
-  rw [Query.mem_output_iff q1_fol (by simp [q1_fol, Form.isConjunctive])]
-  simp [q1_fol, Form.atoms, Atom.holds, DBAbs.abs, RecordAbs.relAbs,
-    RecordAbs.abs, TermL.args, Arg.val, DBTuple.toList]
+  rw [Query.mem_output_assignment_iff q1_fol _ (by decide) (q1_rel_bound _)]
+  simp only [q1_fol, satConj, Form.sat', Assignment.evalT]
+  simp [DBAbs.abs, RecordAbs.relAbs, RecordAbs.abs, TypeAbs.abs]
+  simp only [Assignment.evalVars]
   constructor
-  · rintro ⟨ρ, ⟨mc, hmc, hmcid, hmcmovie, hmcco, hmctype, hmcnote⟩,
-      ⟨t, ht, htid, htitle⟩, ⟨mi, hmi, hmiid, hmimovie, hmitype, hminfo⟩, hout⟩
-    refine ⟨mc, hmc, t, ht, mi, hmi, ?_, ?_, ?_, ?_, ?_⟩
-    · exact (i32_eq_iff _ _).mpr hmctype
-    · exact (i32_eq_iff _ _).mpr (htid.trans hmcmovie.symm)
-    · exact (i32_eq_iff _ _).mpr (htid.trans hmimovie.symm)
-    · exact (i32_eq_iff _ _).mpr hmitype
-    · apply DBTuple.toList_inj (ss := [.integer, .integer, .integer])
-      change DBTuple.toList (ss := [.integer, .integer, .integer]) r = _ at hout
-      change mc.id.val = _ at hmcid
-      change t.id.val = _ at htid
-      change mi.id.val = _ at hmiid
-      simpa only [DBTuple.toList, hmcid, htid, hmiid] using hout.symm
+  · rintro ⟨η, ⟨mc, hmc, hmceq⟩, ⟨t, ht, hteq, mi, hmi, hmieq⟩, hout⟩
+    have htid := congrArg Prod.fst hteq
+    have hmcid := congrArg Prod.fst hmceq
+    have hmcmovie := congrArg (fun x : DBTuple (sorts Rel.movieCompanies) => x.2.1) hmceq
+    have hmctype := congrArg (fun x : DBTuple (sorts Rel.movieCompanies) => x.2.2.2.1) hmceq
+    have hmiid := congrArg Prod.fst hmieq
+    have hmimovie := congrArg (fun x : DBTuple (sorts Rel.movie_info_idx) => x.2.1) hmieq
+    have hmitype := congrArg (fun x : DBTuple (sorts Rel.movie_info_idx) => x.2.2.1) hmieq
+    dsimp only at htid hmcid hmcmovie hmctype hmiid hmimovie hmitype
+    refine ⟨mc, hmc, t, ht, mi, hmi, (i32_eq_iff _ _).mpr hmctype,
+      (i32_eq_iff _ _).mpr (htid.trans hmcmovie.symm),
+      (i32_eq_iff _ _).mpr (htid.trans hmimovie.symm),
+      (i32_eq_iff _ _).mpr hmitype, ?_⟩
+    change ((η.eval (s := .integer) "mc.id", η.eval (s := .integer) "movie",
+      η.eval (s := .integer) "mi.id") : Int × Int × Int) = r at hout
+    simpa only [htid, hmcid, hmiid] using hout
   · rintro ⟨mc, hmc, t, ht, mi, hmi, hct, htm, htmi, hit, rfl⟩
     let η := @Assignment.fromIm
       [⟨.integer, "mc.id"⟩, ⟨.integer, "movie"⟩, ⟨.integer, "mc.company_id"⟩,
@@ -89,19 +102,14 @@ theorem mem_q1_output_iff (db : Db) (r : DBTuple (sorts q1_fol)) :
         t.imdb_id.val, t.episode_of_id.val, t.season_nr.val, t.episode_nr.val, mi.id.val,
         mc.note, t.title, t.imdb_index, t.phonetic_code, t.series_years, t.md5sum,
         mi.info, mi.note)
-    refine ⟨η.toValuation, ?_, ?_, ?_, ?_⟩
+    refine ⟨η, ?_, ?_, ?_⟩
     · refine ⟨mc, hmc, ?_⟩
-      simp [η, Assignment.toValuation, Assignment.eval, Assignment.fromIm,
-        TypeAbs.abs, ← htm, hct]
+      simp [η, Assignment.eval, Assignment.fromIm, ← htm, hct]
       rfl
-    · exact ⟨t, ht, by
-        simp [η, Assignment.toValuation, Assignment.eval, Assignment.fromIm, TypeAbs.abs]⟩
-    · refine ⟨mi, hmi, ?_⟩
-      simp [η, Assignment.toValuation, Assignment.eval, Assignment.fromIm,
-        TypeAbs.abs, ← htmi, hit]
-      rfl
-    · simp [η, Assignment.toValuation, Assignment.eval, Assignment.fromIm]
-      rfl
-
+    · refine ⟨t, ht, ?_, mi, hmi, ?_⟩
+      · simp [η, Assignment.eval, Assignment.fromIm]
+      · simp [η, Assignment.eval, Assignment.fromIm, ← htmi, hit]
+        rfl
+    · rfl
 
 end JoblightHashJoinQ1

@@ -6,77 +6,6 @@ open scoped JOBLight
 
 namespace JoblightHashJoinQ2
 
-private theorem evalT_congr (η ξ : Assignment) {ss : List DBSort} (ts : TermL ss)
-    (h : ∀ v ∈ ts.fv, η.eval v.2 = ξ.eval v.2) : η.evalT ts = ξ.evalT ts := by
-  induction ts with
-  | nil => rfl
-  | const => rfl
-  | fvar x => exact h ⟨_, x⟩ (by simp [TermL.fv])
-  | cons t ts iht ihts =>
-    exact Prod.ext (iht (by intros; apply h; simp_all [TermL.fv]))
-      (ihts (by intros; apply h; simp_all [TermL.fv]))
-
-private theorem sat_congr {S : Schema} (φ : Form) (D : Database)
-    (η ξ : Assignment) (dom dom' : Finset ((s : DBSort) × s.domain))
-    (h : ∀ v ∈ φ.fv, η.eval v.2 = ξ.eval v.2) :
-    φ.sat' D η dom ↔ φ.sat' D ξ dom' := by
-  induction φ with
-  | equal t u =>
-    simp only [Form.sat']
-    rw [evalT_congr η ξ t (by intros; apply h; simp_all [Form.fv]),
-      evalT_congr η ξ u (by intros; apply h; simp_all [Form.fv])]
-  | lt t u =>
-    simp only [Form.sat']
-    rw [evalT_congr η ξ t (by intros; apply h; simp_all [Form.fv]),
-      evalT_congr η ξ u (by intros; apply h; simp_all [Form.fv])]
-  | rel R ts =>
-    simp only [Form.sat']
-    rw [evalT_congr η ξ ts h]
-  | impl φ ψ ihφ ihψ =>
-    simp only [Form.sat']
-    rw [ihφ (by intros; apply h; simp_all [Form.fv]),
-      ihψ (by intros; apply h; simp_all [Form.fv])]
-  | bot => rfl
-
-/-- Restricting an arbitrary satisfying assignment to the formula's free variables
-is valid when relational facts bind every variable. Comparisons retain their usual
-integer semantics; this does not use the conjunctive-query evaluator. -/
-private theorem mem_output_assignment_iff {S : Schema} (q : Query) (D : Database)
-    (hfv : q.form.fv = q.form.atomVars)
-    (hrel : ∀ η dom, q.form.sat' D η dom →
-      ∀ a ∈ q.form.atoms, η.evalT a.terms ∈ D.fact a.rel)
-    (tup : DBTuple (sorts q)) :
-    tup ∈ q.output D ↔ ∃ η : Assignment, q.form.sat' D η ∅ ∧ η.evalVars q.vars = tup := by
-  simp only [Query.output, Set.mem_toFinset, Query.resultSet, Set.mem_setOf_eq,
-    DBTuple.satQuery, Form.sat]
-  constructor
-  · rintro ⟨η, hs, ht⟩
-    exact ⟨η.eta, (sat_congr q.form D η.eta η.eta _ _ (by simp)).mp hs, ht⟩
-  · rintro ⟨η, hs, ht⟩
-    let ξ := Assignment.ofValuation η.toValuation q.form.fvList
-    have heval : ∀ v ∈ q.form.fv, ξ.eval v.2 = η.eval v.2 := by
-      intro v hv
-      exact Assignment.eval_ofValuation (by simpa [← Form.fvListFinset] using hv)
-    refine ⟨⟨ξ, ?_, ?_⟩, ?_, ?_⟩
-    · exact (Assignment.domain_ofValuation _ _).trans Form.fvListFinset
-    · intro v hv
-      obtain ⟨a, ha, hva⟩ := Form.mem_atomVars_iff.mp (hfv ▸ hv)
-      have hfact := hrel η ∅ hs a ha
-      apply Finset.mem_union_right
-      apply Database.asSet_subset_domain hfact
-      apply (DBTuple.mem_toList_iff _ _).mp
-      rw [Assignment.toList_evalT, heval v hv]
-      exact List.mem_map.mpr ⟨_, TermL.var_mem_args a.terms hva, rfl⟩
-    · exact (sat_congr q.form D ξ η _ _ heval).mpr hs
-    · apply DBTuple.toList_inj
-      rw [Assignment.toList_evalVars, ← ht, Assignment.toList_evalVars]
-      apply List.map_congr_left
-      intro v hv
-      congr 1
-      apply heval
-      rw [hfv]
-      exact q.vars_bound (by simpa using hv)
-
 private theorem q2_rel_bound (D : Database) (η : Assignment) (dom)
     (hs : q2_fol.form.sat' D η dom) :
     ∀ a ∈ q2_fol.form.atoms, η.evalT a.terms ∈ D.fact a.rel := by
@@ -97,7 +26,7 @@ theorem mem_q2_output_iff (db : Db) (r : DBTuple (sorts q2_fol)) :
           t.id = mi.movie_id ∧ mi.info_type_id = 113#i32 ∧
           2005 < t.production_year.val ∧ t.production_year.val < 2010 ∧
           (mc.id.val, t.id.val, mi.id.val) = r := by
-  rw [mem_output_assignment_iff q2_fol _ (by decide) (q2_rel_bound _)]
+  rw [Query.mem_output_assignment_iff q2_fol _ (by decide) (q2_rel_bound _)]
   simp only [q2_fol, satConj, Form.sat', Assignment.evalT]
   simp [DBAbs.abs, RecordAbs.relAbs, RecordAbs.abs, TypeAbs.abs]
   simp only [Assignment.evalVars]
