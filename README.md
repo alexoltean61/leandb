@@ -68,8 +68,13 @@ Add `--check-only` to build and audit the checked-in proof without starting Code
 ## Citation
 
 ```bibtex
-@unpublished{leandb,
-  author = {Oltean, Alexandru and Stoian, Mihail and Rusu, Cristian and Kipf, Andreas},
-  title  = {{LeanDB: Verifying Synthesized Query Engines With Lean}}
+@article{leabdb,
+  title = {{LeanDB: Verifying Synthesized Query Engines With Lean}}, 
+  author = {Alexandru Oltean and Mihail Stoian and Cristian Rusu and Andreas Kipf},
+  year = {2026},
+  eprint = {2612.44661},
+  archivePrefix = {arXiv},
+  primaryClass = {cs.DB},
+  url = {https://arxiv.org/abs/2612.44661}, 
 }
 ```
