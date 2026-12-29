@@ -1,4 +1,4 @@
-# LeanDB: Agentic Translation-Validation for Synthesized Query Engines
+# LeanDB: Verifying Synthesized Query Engines With Lean
 
 This is the official repository of our paper on verifying synthesized Rust implementations of SQL queries. 
 
