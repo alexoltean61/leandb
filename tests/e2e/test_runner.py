@@ -7,12 +7,14 @@ from pathlib import Path
 import re
 import duckdb
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 
-E2E = Path(__file__).resolve().parent
-ROOT = E2E.parent
+ROOT = Path(__file__).resolve().parents[2]
+E2E = ROOT / "e2e"
+sys.path.insert(0, str(E2E))
 BINARY = E2E / "target/debug/joblight-e2e"
 SQL = (ROOT / "src/joblight/joblight.sql").read_text().splitlines()
 TABLES = (

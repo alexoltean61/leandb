@@ -94,7 +94,7 @@ The oracle checks counts; it does not measure benchmark latency. Run the e2e
 fixture tests, including all 70 queries, with:
 
 ```sh
-python3 -m unittest discover -s e2e -p 'test_*.py'
+python3 -m unittest discover -s tests/e2e
 ```
 
 [Extraction and Lean quickstart](../README.md) · [Runner details](DETAILS.md)

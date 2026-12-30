@@ -1,11 +1,17 @@
-# Q1 tests
+# Tests
 
 Run these commands from the repository root, where `Cargo.toml` is located.
 
-## Run all tests
+## Run all Rust tests
 
 ```sh
 cargo test
+```
+
+## Run the end-to-end tests
+
+```sh
+python3 -m unittest discover -s tests/e2e
 ```
 
 ## Run only the Q1 integration tests
@@ -51,7 +57,7 @@ duplicate multiplicities. They cover unsorted inputs, duplicate keys and rows,
 filters, empty and disjoint inputs, signed key extremes, and generated inputs.
 The counterpart sorts projections and merges the three inputs on movie ID;
 its output order can differ from the original. These are execution checks,
-not Lean correctness proofs. `python3 e2e/test_runner.py` additionally compares
+not Lean correctness proofs. `python3 tests/e2e/test_runner.py` additionally compares
 both implementations across all 70 queries with SQL on a fixture.
 
 ## JOB-light Q1 chaining hash join
@@ -69,7 +75,7 @@ post-filter cardinalities, and forced single-bucket collisions in both tables.
 
 ```sh
 cargo test --test hash_join_engine --test joblight_hash_join --test joblight_q1_hash_join
-python3 e2e/test_runner.py
+python3 tests/e2e/test_runner.py
 ```
 
 The Rust checks compare complete result bags for Q1–Q70 against nested loops,

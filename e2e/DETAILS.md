@@ -90,7 +90,7 @@ total execution count. See [the quickstart](README.md) for commands and report f
 
 ```sh
 python3 -m pip install -r e2e/requirements.txt
-python3 e2e/test_runner.py
+python3 tests/e2e/test_runner.py
 cargo test
 ```
 
