@@ -23,7 +23,8 @@ fn read_table<T>(
     .has_headers(false)
     .double_quote(false)
     .escape(Some(b'\\'))
-    .from_path(&path)?;
+    .from_path(&path)
+    .map_err(|error| format!("cannot open IMDb CSV {}: {error}", path.display()))?;
   let mut rows = Vec::new();
   for (i, record) in reader
     .records()

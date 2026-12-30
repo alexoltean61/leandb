@@ -49,6 +49,12 @@ impl Report {
     implementation: crate::queries::Implementation,
     input_layout: Option<&'static str>,
   ) -> Result<Self> {
+    let data_dir = data.canonicalize().map_err(|error| {
+      format!(
+        "cannot access IMDb data directory {}: {error}. Run scripts/data/download-imdb.sh or pass --data-dir PATH",
+        data.display()
+      )
+    })?;
     let workload = "joblight";
     let sample = limit.map_or("full".to_owned(), |n| format!("limited-{n}"));
     let directory = directory
@@ -72,7 +78,7 @@ impl Report {
       parameters: Parameters {
         workload,
         implementation,
-        data_dir: data.canonicalize()?,
+        data_dir,
         queries: queries.to_vec(),
         limit_per_table: limit,
         exclude_null_production_year: true,

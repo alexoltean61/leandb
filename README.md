@@ -36,6 +36,16 @@ The script writes the CSVs to `data/imdb/sf1/`.
 
 At this point, you can provide your custom Rust implementations for the queries. Alternatively, we already provide implementations of several methods, including [nested-loop joins](src/joblight/impl/nested-loop/), [hash joins](src/joblight/impl/hash-join/), and an [optimized variant](src/joblight/impl/optimized/), using semi-join reduction that is faster than (in-memory) DuckDB.
 
+### Benchmark
+
+After downloading the IMDb data, run the end-to-end CLI from the repository root. For instance, to run Q46's optimized implementation:
+
+```sh
+cargo run --release --manifest-path e2e/Cargo.toml -- --implementation optimized --queries 46
+```
+
+It first loads the tables into memory and then runs the corresponding synthesized implementation.
+
 ## Verification
 
 ### Setup
