@@ -39,14 +39,22 @@ python3 scripts/proof/prove-joblight.py --query 1 --implementation hash-join
 
 The launcher prompts for an API key without echoing it. It also accepts an
 existing `CODEX_API_KEY` or `OPENAI_API_KEY` environment variable. It uses
-`gpt-6.2-sol` at medium reasoning effort. Codex runs unattended with a permission
-profile that allows edits in the selected query folder and writes to the run's
-`scratch/` folder and Lake build outputs. The generated Lean and existing specification files in the query folder
-are read-only, along with the shared `Relational` and `Abstraction` modules.
-The shell commands run by Codex exclude the key variables. The launcher supplies
-its permissions on the command line. Codex can skip untrusted project settings
-and still read repository files such as `AGENTS.md`.
-[Codex permissions](https://learn.chatgpt.com/docs/permissions)
+`gpt-6.2-sol` at medium reasoning effort. The launcher runs Codex inside a fresh
+Linux bubblewrap filesystem. The agent can read the target extraction, contract
+and its dependencies, the Lean toolchain and packages, `AGENTS.md`, and the
+worked example in `VerifiedBespoke/Basic.lean`. It can edit a fresh
+`Correctness.lean` and `Auxs/` and use private scratch and Lake build directories.
+Legacy `Auxs/Spec.lean` inputs are read-only. The NestedLoop Q1 contract also
+imports the generated NestedLoop Q2–Q9 modules. Codex filters the API key
+variables from shell commands and restricts their network access.
+
+The launcher rebuilds the candidate with a fresh Lake cache and audits the
+solution. Each successful run installs the proof, its helpers and summary in
+the query directory, including with `--no-publish`. The run keeps the new files
+in `candidate/` and archives the prior proof and summary in `previous/`.
+The launcher removes obsolete Lean helpers and preserves trusted inputs such
+as legacy `Auxs/Spec.lean` files. Use
+`--check-only` to verify an existing solution without a model call.
 
 Add `--lean-mcp` to give the proof agent Lean goals, diagnostics, hover
 information, and local declaration search. This uses the installed
@@ -112,9 +120,9 @@ Use `--no-publish` to keep the proof and summary in the working tree or
 model call. `--check-only` leaves Git and the published summary alone.
 
 The launcher tests Codex's filesystem permissions before starting a paid run.
-Run the same test independently with `--check-sandbox`. It verifies writes to
-the proof and scratch directories and checks that the generated Lean and FOL
-modules are read-only. A failed check stops before any model call and records the
+Run the same test independently with `--check-sandbox`. It checks command
+network restrictions, writable outputs, read-only inputs, and isolation from
+other proofs, Git history and prior builds. A failed check stops before any model call and records the
 diagnostic in `sandbox-check.log`.
 
 Each proof invocation writes a `summary.json`, Lean build log, and axiom report under

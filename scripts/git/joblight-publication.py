@@ -1,6 +1,7 @@
 """Publish the files that belong to a verified JOB-light proof."""
 
 import fcntl
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -70,13 +71,24 @@ def publish(root, lean, target, expected_branch, snapshot, protected, generated_
     if not current.startswith("refs/heads/") or current != expected_branch:
       raise RuntimeError("checked-out branch changed or is detached; proof was not committed")
     sources, imports = proof_dependencies(lean, target, env)
-    if any(snapshot.get(path) != path.read_bytes() for path in sources):
+    if any(snapshot.get(path) != path.read_bytes() for path in sources - set(protected)):
       raise RuntimeError("proof inputs changed after verification; proof was not committed")
     for path in protected:
       if not path.is_file() or path.read_bytes() != protected[path]:
         raise RuntimeError(f"protected proof input changed: {path}")
     summary = set(snapshot) & {target / "ProofRunSummary.json"}
     candidates = ((sources | summary) - set(protected)) | generated_inputs
+    # Include tracked helpers retired by a successful replacement, including
+    # when publication is retried separately with --publish-only.
+    removed = set()
+    if summary:
+      stored = json.loads(snapshot[target / "ProofRunSummary.json"])
+      retired = {target / name for name in stored.get("retired_helpers", [])}
+      helpers = (target / "Auxs").relative_to(root)
+      deleted = git(root, env, "ls-files", "--deleted", "-z", "--", str(helpers))
+      removed = {root / name for name in deleted.split("\0") if name.endswith(".lean")}
+      removed.intersection_update(retired)
+      candidates.update(removed)
     if any(path.resolve() != path for path in candidates):
       raise RuntimeError("proof publication requires regular files within the query folder")
     prerequisites = (set(protected) | imports) - candidates
@@ -96,10 +108,15 @@ def publish(root, lean, target, expected_branch, snapshot, protected, generated_
       if tracking_ref else None
     )
     expected_blobs = {
-      name: git(root, env, "hash-object", "--", name).strip() for name in paths
+      name: git(root, env, "hash-object", "--", name).strip()
+      for name in paths if root / name not in removed
     }
     for name in paths:
       path = root / name
+      if path in removed:
+        if path.exists():
+          raise RuntimeError(f"retired helper reappeared before commit: {name}")
+        continue
       expected = protected[path] if path in generated_inputs else snapshot[path]
       if path.read_bytes() != expected:
         raise RuntimeError(f"proof input changed before commit: {name}")

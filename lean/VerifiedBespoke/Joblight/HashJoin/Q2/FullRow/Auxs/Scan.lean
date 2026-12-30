@@ -1,4 +1,4 @@
-import VerifiedBespoke.Joblight.HashJoin.Q1.FullRow.Auxs.Collect
+import VerifiedBespoke.ForEach
 import VerifiedBespoke.Joblight.HashJoin.Q2.FullRow.Generated
 
 open Aeneas Aeneas.Std alloc.vec Result ControlFlow
@@ -22,7 +22,7 @@ def infoRows (db : Db) : List (I32 × I32) :=
 theorem scan_company_spec (db : Db) :
     q2.scan_0 2#i32 db ⦃ res => res.val = companyRows db ⦄ := by
   unfold q2.scan_0 q2.scan_0_loop companyRows
-  apply JoblightHashJoinQ1.collect_spec
+  apply Verif.collect_spec
   intros
   simp only [q2.scan_0_loop.body]
   congr 1
@@ -35,7 +35,7 @@ theorem scan_company_spec (db : Db) :
 theorem scan_title_spec (db : Db) :
     q2.scan_1 2005#i32 2010#i32 db ⦃ res => res.val = titleRows db ⦄ := by
   unfold q2.scan_1 q2.scan_1_loop titleRows
-  apply JoblightHashJoinQ1.collect_spec
+  apply Verif.collect_spec
   intros
   simp only [q2.scan_1_loop.body]
   congr 1
@@ -49,7 +49,7 @@ theorem scan_title_spec (db : Db) :
 theorem scan_info_spec (db : Db) :
     q2.scan_2 113#i32 db ⦃ res => res.val = infoRows db ⦄ := by
   unfold q2.scan_2 q2.scan_2_loop infoRows
-  apply JoblightHashJoinQ1.collect_spec
+  apply Verif.collect_spec
   intros
   simp only [q2.scan_2_loop.body]
   congr 1

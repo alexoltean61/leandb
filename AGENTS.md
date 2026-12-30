@@ -1,5 +1,7 @@
 # Repository instructions
 
+Indent with two spaces per level. Avoid tab characters.
+
 ## JOB-light proof layout
 
 Use one folder per query at
@@ -19,6 +21,20 @@ existing FOL specifications, data abstractions, and proof contracts fixed during
 a proof attempt. State the target refinement goal and its database hypotheses
 before starting the proof. Put new trusted specifications and proof contracts
 at the query root as `Spec.lean` and `Contract.lean`.
+
+## Isolated proof attempts
+
+Use `scripts/proof/prove-joblight.py` for fresh attempts. The launcher checks
+the extraction and contract before starting Codex. Use `--check-sandbox` to
+test isolation without a model call and `--check-only` to audit an existing proof.
+
+Start with an empty `Correctness.lean` and fresh `Auxs/`. Keep any legacy
+`Auxs/Spec.lean` read-only. Use `lean/VerifiedBespoke/Basic.lean` as the sole
+worked example. Other JOB-light proofs, earlier attempts, Git history and
+previous project build outputs are outside the sandbox. Use the run's scratch
+directory for temporary checks. The launcher verifies candidates in a clean
+build and installs each successful proof in the query directory. It archives
+the previous proof in the run’s `previous/` directory.
 
 ## JOB-light correctness solutions
 
@@ -42,7 +58,7 @@ Before starting a proof agent, rerun extraction in a separate output directory a
 - Inspect the generated Lean module for explicit `axiom` declarations, opaque stand-ins for Rust definitions, and uses of `sorry` or `admit`.
 - In a temporary Lean file, import the generated module and run `#print axioms` on each extracted entry point. Run the file with `lake env lean` from the `lean/` directory.
 - The allowed dependency set is `propext`, `Classical.choice`, and `Quot.sound`. Treat any other axiom dependency, including `sorryAx`, or any placeholder found in the generated source as a failed check. Fix the extraction or report the exact declaration and dependency.
-- Record the entry point and its axiom list alongside the extraction and build results.
+- Keep installed extraction reports and logs under `results/extraction/joblight/`. Record the entry point and its axiom list in the JSON report alongside the audit log.
 
 For example, the optimized compact Q46 audit file contains
 

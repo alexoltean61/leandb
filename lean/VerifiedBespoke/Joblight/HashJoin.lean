@@ -45,6 +45,7 @@ import VerifiedBespoke.Joblight.HashJoin.Q42.FullRow.Generated
 import VerifiedBespoke.Joblight.HashJoin.Q43.FullRow.Generated
 import VerifiedBespoke.Joblight.HashJoin.Q44.FullRow.Generated
 import VerifiedBespoke.Joblight.HashJoin.Q45.FullRow.Generated
+import VerifiedBespoke.Joblight.HashJoin.Q46.CompactRow.Generated
 import VerifiedBespoke.Joblight.HashJoin.Q46.FullRow.Generated
 import VerifiedBespoke.Joblight.HashJoin.Q47.FullRow.Generated
 import VerifiedBespoke.Joblight.HashJoin.Q48.FullRow.Generated

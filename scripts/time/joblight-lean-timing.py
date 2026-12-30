@@ -13,7 +13,7 @@ import time
 NESTED = "JOBLIGHT_LEAN_TIMING_ACTIVE"
 
 
-def timed_environment(env, directory, source, log):
+def timed_environment(env, directory, source, log, *, python=sys.executable):
   """Use run-local wrappers while preserving the original toolchain shims."""
   directory.mkdir()
   path = env.get("PATH", os.defpath)
@@ -22,7 +22,7 @@ def timed_environment(env, directory, source, log):
     if executable is None:
       continue
     wrapper = directory / tool
-    command = [sys.executable, str(Path(__file__).resolve()), source, str(log), tool, executable]
+    command = [python, str(Path(__file__).resolve()), source, str(log), tool, executable]
     wrapper.write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n')
     wrapper.chmod(0o755)
   return {**env, "PATH": os.pathsep.join((str(directory), path))}

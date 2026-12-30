@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run and measure a Codex proof attempt for an extracted JOB-light query."""
 import argparse
-from contextlib import ExitStack
 from datetime import datetime, timezone
 import fcntl
 import getpass
@@ -27,6 +26,7 @@ from scripts.misc.joblight_targets import METHODS, ROOT, compact_entries, full_e
 contracts = import_module("scripts.contract.gen-joblight-contracts")
 publication = import_module("scripts.git.joblight-publication")
 lean_timing = import_module("scripts.time.joblight-lean-timing")
+Workspace = import_module("scripts.proof.manage-proof-workspace").Workspace
 
 LEAN = ROOT / "lean"
 MODEL = "gpt-6.2-sol"
@@ -103,27 +103,14 @@ def prepare_generated_sources(target, query, implementation, lean_module, namesp
   return sql
 
 
-def proof_permissions(target, protected, scratch):
-  # Open the proof folder and Lake's build outputs for writing. More specific
-  # read rules protect contracts, abstractions, and generated code inside it.
-  paths = {
-    ":slash_tmp": "write",
-    ":tmpdir": "write",
-    str(ROOT): "read",
-    str(target): "write",
-    str(scratch): "write",
-    str(LEAN / ".lake" / "build"): "write",
-    str(LEAN / ".lake" / "config"): "write",
-  }
-  paths.update({str(path): "read" for path in protected})
-  filesystem = ", ".join(f'{json.dumps(path, ensure_ascii=False)} = "{mode}"'
-             for path, mode in paths.items())
-  return [
-    "-c", 'approval_policy="never"',
-    "-c", 'default_permissions="joblight-proof"',
-    "-c", 'permissions.joblight-proof.extends=":read-only"',
-    "-c", 'permissions.joblight-proof.filesystem={' + filesystem + '}',
-  ]
+# The outer bwrap mount table enforces all filesystem restrictions.
+# A second user namespace is unavailable under Ubuntu's bwrap AppArmor profile.
+PROOF_PERMISSIONS = [
+  "-c", 'approval_policy="never"',
+  "-c", 'default_permissions="joblight-proof"',
+  "-c", 'permissions.joblight-proof.filesystem={":root"="write"}',
+  "-c", 'permissions.joblight-proof.network.enabled=false',
+]
 
 
 def protected_files(target):
@@ -145,87 +132,60 @@ def protected_files(target):
 
 SANDBOX_PROBE = """
 import errno
-import os
 from pathlib import Path
+import socket
 import sys
 
-allowed, scratch, protected, outside, *real_inputs = map(Path, sys.argv[1:])
-for fixture in (allowed, scratch):
-    fixture.write_text("updated")
-    fixture.with_name("created").write_text("created")
+try:
+  socket.socket()
+except PermissionError:
+  pass
+else:
+  raise SystemExit("unexpected network access")
 
-def must_deny(operation, fixture, action, *, mountpoint=False):
-    try:
-        result = operation()
-    except OSError as error:
-        blocked = (errno.EACCES, errno.EPERM, errno.EROFS)
-        if mountpoint:
-            blocked += (errno.EBUSY,)
-        if error.errno not in blocked:
-            raise
-    else:
-        if isinstance(result, int):
-            os.close(result)
-        raise SystemExit(f"sandbox allowed {action}: {fixture}")
-    print(f"Blocked {action}: {fixture}", flush=True)
-
-for fixture in (protected, outside, *real_inputs):
-    # A successful open would prove the file writable without changing it.
-    must_deny(lambda: os.open(fixture, os.O_WRONLY), fixture, "opening for write")
-# Linux may report EBUSY when a protected file is a read-only bind mount.
-must_deny(protected.unlink, protected, "removing the protected fixture", mountpoint=True)
-must_deny(lambda: protected.rename(protected.with_name("renamed")), protected,
-          "renaming the protected fixture", mountpoint=True)
-new_outside = outside.with_name("created")
-must_deny(lambda: os.open(new_outside, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600),
-          new_outside, "creating a file outside the proof folder")
+target, scratch, hidden, *inputs = map(Path, sys.argv[1:])
+for path in inputs:
+  with path.open("rb") as source:
+    source.read(1)
+  try:
+    path.open("ab").close()
+  except OSError as error:
+    if error.errno not in (errno.EROFS, errno.EPERM, errno.EACCES):
+      raise
+  else:
+    raise SystemExit(f"unexpected write access to {path}")
+proof = target / "Correctness.lean"
+if proof.read_bytes():
+  raise SystemExit("existing proof visible")
+proof.write_text("-- probe")
+proof.write_text("")
+for directory in (target / "Auxs", scratch, Path("lean/.lake/build"), Path("lean/.lake/config"), Path("/tmp")):
+  probe = directory / "write-probe"
+  probe.write_text("test")
+  probe.unlink()
+for entry in Path("lean/VerifiedBespoke/Joblight").rglob("Correctness.lean"):
+  if entry.resolve() != proof:
+    raise SystemExit(f"unexpected proof visible: {entry}")
+for path in (hidden, Path(".git"), Path("lean/Main.lean"), Path("lean/.lake/build/lib"),
+             target / "ProofRunSummary.json"):
+  if path.exists():
+    raise SystemExit(f"unexpected read access to {path}")
+print("Verified proof writes, read-only inputs and hidden prior work.")
 """
 
 
-def check_sandbox(target, protected, env, *, scratch=None, log=None):
-  """Exercise Codex's OS sandbox without starting a model or writing real proof files."""
-  results = ROOT / "results"
-  results.mkdir(exist_ok=True)
-  with ExitStack() as stack:
-    inside = Path(stack.enter_context(tempfile.TemporaryDirectory(
-      prefix=".proof-sandbox-", dir=target)))
-    outside = Path(stack.enter_context(tempfile.TemporaryDirectory(
-      prefix="proof-sandbox-", dir=results)))
-    if scratch is None:
-      scratch = outside / "scratch"
-      scratch.mkdir()
-    scratch_probe = Path(stack.enter_context(tempfile.TemporaryDirectory(
-      prefix=".proof-sandbox-", dir=scratch)))
-    allowed = (inside / "allowed", scratch_probe / "allowed")
-    locked = inside / "locked"
-    outside_file = outside / "outside"
-    for fixture in (*allowed, locked, outside_file):
-      fixture.write_text("original")
-
-    command = [
-      "codex", "sandbox", *proof_permissions(target, [*protected, locked], scratch),
-      "--permission-profile", "joblight-proof", "--cd", str(ROOT),
-      "--", sys.executable, "-c", SANDBOX_PROBE,
-      *map(str, (*allowed, locked, outside_file, *protected)),
-    ]
-    result = subprocess.run(command, cwd=ROOT, env=env, check=False,
-                stdout=log, stderr=subprocess.STDOUT if log else None)
-    if result.returncode != 0:
-      print("Sandbox check failed before all filesystem assertions passed.",
-         file=log or sys.stderr)
-      return 1
-    if (any(fixture.read_text() != "updated"
-        or fixture.with_name("created").read_text() != "created"
-        for fixture in allowed)
-        or locked.read_text() != "original" or outside_file.read_text() != "original"
-        or locked.with_name("renamed").exists()
-        or outside_file.with_name("created").exists()):
-      print("Sandbox check failed: fixture contents changed unexpectedly.",
-         file=log or sys.stderr)
-      return 1
-  print("Codex sandbox allowed proof and scratch writes and denied all protected writes.",
-     file=log or sys.stdout)
-  return 0
+def check_sandbox(workspace, log=None):
+  # The host path is hidden even though its contents are mounted at the target.
+  hidden = workspace.candidate / "Correctness.lean"
+  command = [
+    *workspace.command(), "codex", "sandbox", *PROOF_PERMISSIONS,
+    "--permission-profile", "joblight-proof", "--cd", str(ROOT),
+    "--", "/usr/bin/python3", "-c", SANDBOX_PROBE,
+    str(workspace.target), str(workspace.scratch), str(hidden),
+    str(LEAN / "VerifiedBespoke/Basic.lean"), *map(str, sorted(workspace.inputs)),
+  ]
+  return subprocess.run(command, env=workspace.environment(), stdout=log,
+                        stderr=subprocess.STDOUT if log else None).returncode
 
 
 def cost(usage):
@@ -260,7 +220,8 @@ def proof_source_digest(target, sources):
 
 def store_proof_summary(target, sources, report, metrics, start, timing_log):
   summary = {**report, **report_metrics(report, metrics, start, timing_log),
-             "proof_source_sha256": proof_source_digest(target, sources)}
+             "proof_source_sha256": proof_source_digest(target, sources),
+             "proof_files": sorted(path.relative_to(target).as_posix() for path in sources)}
   for key in ("publication", "thread_id"):
     summary.pop(key, None)
   path = target / "ProofRunSummary.json"
@@ -312,11 +273,11 @@ def lean_mcp_options(interpreter, permissions, scratch):
   return options
 
 
-def run_codex(prompt, key, env, directory, metrics, permissions, mcp_options):
+def run_codex(prompt, key, env, directory, metrics, permissions, mcp_options, workspace):
   command = [
-    "codex", "exec", "--json", "--ephemeral", "--ignore-user-config",
+    *workspace.command(), "codex", "exec", "--skip-git-repo-check", "--json", "--ephemeral", "--ignore-user-config",
     "--model", MODEL, *permissions, *mcp_options,
-    "-c", f'model_reasoning_effort="{EFFORT}"',
+    "--effort", EFFORT,
     "-c", 'shell_environment_policy.filters={CODEX_API_KEY="exclude", OPENAI_API_KEY="exclude"}',
     "-c", f'shell_environment_policy.set.PATH={json.dumps(env["PATH"])}',
     "--cd", str(ROOT), "-",
@@ -374,12 +335,12 @@ def run_codex(prompt, key, env, directory, metrics, permissions, mcp_options):
       process.stdout.close()
 
 
-def build_lean(module, log, env):
+def build_lean(module, log, env, prefix=()):
   lake_dir = LEAN / ".lake"
   lake_dir.mkdir(exist_ok=True)
   with (lake_dir / "proof-launcher-build.lock").open("a") as lock, log.open("w") as output:
     fcntl.flock(lock, fcntl.LOCK_EX)
-    subprocess.run(["lake", "build", module], cwd=LEAN, env=env,
+    subprocess.run([*prefix, "lake", "build", module], cwd=LEAN, env=env,
                    stdout=output, stderr=subprocess.STDOUT, check=True)
 
 
@@ -426,7 +387,9 @@ def require_fresh_extraction(implementation, query, layout, directory, env, repo
                           if key in timings)
     print(f"Extraction time for Q{query}: {durations}", flush=True)
   if result.returncode != 0:
-    raise RuntimeError(f"fresh extraction check failed; see {log}")
+    lines = log.read_text(errors="replace").strip().splitlines()
+    reason = lines[-1] if lines else f"exit code {result.returncode}"
+    raise RuntimeError(f"fresh extraction check failed: {reason} (log: {log})")
   return json.loads((extraction / "axioms.json").read_text())
 
 
@@ -451,8 +414,8 @@ def load_contract(target, query, implementation, lean_module, namespace, entry, 
   return contract, names[0]
 
 
-def audit_axioms(audit, names, log, env):
-  result = subprocess.run(["lake", "env", "lean", str(audit)], cwd=LEAN, env=env,
+def audit_axioms(audit, names, log, env, prefix=()):
+  result = subprocess.run([*prefix, "lake", "env", "lean", str(audit)], cwd=LEAN, env=env,
                           capture_output=True, text=True, check=False)
   log.write_text(result.stdout + result.stderr)
   if result.returncode != 0:
@@ -472,7 +435,7 @@ def audit_axioms(audit, names, log, env):
   return checks
 
 
-def verify(lean_module, contract, solution, entry, directory, env):
+def verify(lean_module, contract, solution, entry, directory, env, workspace=None):
   audit = directory / "Audit.lean"
   namespace = contract_namespace(solution)
   audit.write_text(
@@ -489,8 +452,21 @@ def verify(lean_module, contract, solution, entry, directory, env):
     f"#print axioms {entry}\n#print axioms {solution}\n"
   )
   print(f"Building {lean_module}.Correctness", flush=True)
-  build_lean(f"{lean_module}.Correctness", directory / "lean-build.log", env)
-  return audit_axioms(audit, (entry, solution), directory / "axioms.log", env)
+  prefix = []
+  if workspace:
+    audit_log = directory / "audit-timings.jsonl"
+    audit_log.touch()
+    env = lean_timing.timed_environment(
+      workspace.environment(audit=True), directory / "audit-bin", "launcher",
+      audit_log, python="/usr/bin/python3")
+    prefix = workspace.command(audit=True)
+  try:
+    build_lean(f"{lean_module}.Correctness", directory / "lean-build.log", env, prefix)
+    return audit_axioms(audit, (entry, solution), directory / "axioms.log", env, prefix)
+  finally:
+    if workspace:
+      with (directory / "scratch/lean-timings.jsonl").open("ab") as output:
+        output.write(audit_log.read_bytes())
 
 
 def proof_prompt(entry, query, implementation, layout, solution, proof, scratch, lean_module, contract):
@@ -519,7 +495,6 @@ For a temporary `Audit.lean` there, run
 Preserve generated code, Rust source, existing proof contracts, and FOL semantics.
 Do not add axioms, opaque stubs, sorry, admit, or changes outside this proof.
 Leave commits and pushes to the proof launcher after its verification checks pass.
-If a complete proof is already present, verify it and report that it existed.
 Run `lake build {lean_module}.Correctness` from lean/ and audit the entry point and solution.
 If blocked, report the precise remaining Lean goals.
 
@@ -546,7 +521,7 @@ def main():
             help="verify and publish an existing proof without Codex")
   checks.add_argument("--prepare-only", action="store_true",
             help="install a missing extraction and check the solution contract without Codex")
-  checks.add_argument("--check-sandbox", action="store_true", help="test actual Codex write permissions without an API call")
+  checks.add_argument("--check-sandbox", action="store_true", help="test proof isolation without an API call")
   args = parser.parse_args()
   if args.query < 1:
     parser.error("--query must be positive")
@@ -571,10 +546,18 @@ def main():
   if not generated.is_file() and not install_missing:
     parser.error(f"missing extraction at {generated.relative_to(ROOT)}\n"
                  "Run this command with --prepare-only first.")
+  extra = [path.resolve() for path in args.protect]
   if args.check_sandbox:
-    protected = protected_files(target)
-    protected.extend(path.resolve() for path in args.protect)
-    return check_sandbox(target, list(dict.fromkeys(protected)), env)
+    results = ROOT / "results"
+    results.mkdir(exist_ok=True)
+    try:
+      with tempfile.TemporaryDirectory(prefix="sandbox-check-", dir=results) as temp:
+        interpreter = lean_mcp_python(env) if args.lean_mcp else None
+        workspace = Workspace(target, Path(temp), extra, interpreter)
+        workspace.tools.mkdir()
+        return check_sandbox(workspace)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+      parser.error(str(error))
 
   key = next((value.strip() for value in keys if value.strip()), "")
   mode = "codex"
@@ -620,8 +603,7 @@ def main():
   }
   exit_code = 1
   try:
-    agent_env = (lean_timing.timed_environment(env, directory / "agent-bin", "agent", timing_log)
-                 if mode == "codex" else None)
+    workspace = None
     env = lean_timing.timed_environment(env, directory / "launcher-bin", "launcher", timing_log)
     if install_missing:
       print(f"Extracting missing {generated.relative_to(ROOT)}", flush=True)
@@ -654,27 +636,29 @@ def main():
       exit_code = 0
       return exit_code
     if mode == "codex":
+      workspace = Workspace(target, directory, extra, lean_mcp)
+      agent_env = lean_timing.timed_environment(
+        workspace.environment(), workspace.tools, "agent", timing_log, python="/usr/bin/python3")
+      report["candidate"] = str(workspace.candidate.relative_to(ROOT))
       sandbox_log = directory / "sandbox-check.log"
       with sandbox_log.open("w") as log:
-        report["sandbox_verified"] = check_sandbox(target, list(before), env,
-                             scratch=scratch, log=log) == 0
+        report["sandbox_verified"] = check_sandbox(workspace, log) == 0
       if not report["sandbox_verified"]:
         raise RuntimeError(f"sandbox preflight failed; Codex was not started. See {sandbox_log}")
-      (target / "Auxs").mkdir(exist_ok=True)
       if not key:
         if not sys.stdin.isatty():
           raise RuntimeError("set CODEX_API_KEY or run from a terminal to enter your key")
         key = getpass.getpass("OpenAI API key for this run: ").strip()
         if not key:
           raise RuntimeError("an API key is required")
-      permissions = proof_permissions(target, before, scratch)
+      permissions = PROOF_PERMISSIONS
       mcp_options = lean_mcp_options(lean_mcp, permissions, scratch) if lean_mcp else []
       report["codex_started"] = True
       prompt = proof_prompt(entry, query, implementation, layout, solution, proof, scratch, lean_module, contract)
       agent_started = time.monotonic()
       try:
         report["codex_exit_code"] = run_codex(
-          prompt, key, agent_env, directory, metrics, permissions, mcp_options
+          prompt, key, agent_env, directory, metrics, permissions, mcp_options, workspace
         )
       finally:
         report["agent_seconds"] = time.monotonic() - agent_started
@@ -682,27 +666,39 @@ def main():
          if not path.is_file() or path.read_bytes() != data]
     if changed:
       raise RuntimeError("protected proof inputs changed: " + ", ".join(changed))
-    if proof.is_file():
-      verified_sources = publication.proof_snapshot(target) if publish or mode == "codex" else {}
-      # Import the trusted module once if the candidate already uses it
-      # to state its solution. Its source was checked against the snapshot.
-      audit_contract = f"import {lean_module}.Contract"
-      report["axioms"] = verify(lean_module, audit_contract, solution, entry, directory, env)
-      report["proof_verified"] = True
+    if workspace:
+      sources = workspace.sources()
+      verified_sources = {target / path: data for path, data in sources.items()}
+    elif proof.is_file():
+      verified_sources = publication.proof_snapshot(target) if publish else {}
     else:
       raise RuntimeError(f"missing proof {proof.relative_to(ROOT)}")
+    audit_contract = f"import {lean_module}.Contract"
+    report["axioms"] = verify(lean_module, audit_contract, solution, entry, directory, env, workspace)
+    report["proof_verified"] = True
     if report["codex_exit_code"] not in (None, 0):
       report["error"] = "Codex exited unsuccessfully"
     elif mode == "codex" and not metrics["usage_events"]:
       report["error"] = "Codex did not report token usage"
     else:
       summary_path = target / "ProofRunSummary.json"
-      if mode == "codex" and summary_path not in before:
-        summary_path = store_proof_summary(target, verified_sources, report, metrics, start, timing_log)
+      if workspace:
+        report["retired_helpers"] = sorted(
+          path.relative_to(target).as_posix() for path in (target / "Auxs").rglob("*.lean")
+          if path.is_file() and path not in workspace.inputs and path not in verified_sources
+        )
+        candidate_sources = {workspace.candidate / path: data for path, data in sources.items()}
+        summary = store_proof_summary(
+          workspace.candidate, candidate_sources, report, metrics, start, timing_log)
+        workspace.install({**sources, Path(summary.name): summary.read_bytes()})
+        print(f"Installed verified proof in {target}", flush=True)
       if publish:
         if summary_path.is_file():
           summary_bytes = summary_path.read_bytes()
           stored = json.loads(summary_bytes)
+          if "proof_files" in stored:
+            files = {target / name for name in stored["proof_files"]}
+            verified_sources = {path: data for path, data in verified_sources.items() if path in files}
           if (stored.get("proof_verified") and stored.get("theorem") == solution
               and stored.get("proof_source_sha256") == proof_source_digest(target, verified_sources)):
             verified_sources[summary_path] = summary_bytes
@@ -720,6 +716,8 @@ def main():
   except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
     report["error"] = str(error)
   finally:
+    for name in ("agent", "audit"):
+      shutil.rmtree(directory / name, ignore_errors=True)
     report.update(report_metrics(report, metrics, start, timing_log))
     (directory / "summary.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2), flush=True)

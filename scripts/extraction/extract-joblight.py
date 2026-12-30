@@ -22,15 +22,18 @@ from scripts.misc.joblight_targets import FOLDERS, IMPL, METHODS, ROOT, compact_
 
 LEAN = ROOT / "lean"
 EXTRACTION_RUNS = ROOT / "results/extraction/joblight"
-EXTRACTION_EVIDENCE = ROOT / ".formalising/extraction/joblight"
 ALLOWED_AXIOMS = {"Classical.choice", "Quot.sound", "propext"}
 
 
 def tool_path(value, local, fallback):
-  value = value or (str(ROOT / local) if (ROOT / local).is_file() else fallback)
+  if not value:
+    for base in (ROOT, LEAN / ".lake/packages"):
+      if executable := shutil.which(str(base / local)):
+        return executable
+    value = fallback
   resolved = shutil.which(value)
   if resolved is None:
-    raise ValueError(f"tool not found: {value}")
+    raise ValueError(f"tool not found: {value}. Run ./scripts/setup/aeneas.sh or set {fallback.upper()}.")
   return resolved
 
 
@@ -138,7 +141,6 @@ def audit_generated(lean, entry, log, module=None):
   if axioms - ALLOWED_AXIOMS:
     raise RuntimeError(f"unexpected axioms for {entry}: {', '.join(sorted(axioms - ALLOWED_AXIOMS))}")
   log.with_suffix(".json").write_text(json.dumps({entry: sorted(axioms)}, indent=2) + "\n")
-  return axioms
 
 
 def check_generated(implementation, queries, entries, charon, aeneas, directory, compact=False):
@@ -189,12 +191,8 @@ def install_compact(implementation, query, target, folder, charon, aeneas):
       module = f"VerifiedBespoke.Joblight.{METHODS[implementation]}.Q{query}.CompactRow.Generated"
       phase(["nice", "-n", "19", "lake", "build", module], LEAN,
         logs / "lean-build.log", f"Q{query} generated module")
-      axioms = audit_generated(lean, entry, logs / "axioms.log", module)
-      evidence = EXTRACTION_EVIDENCE / relative / "axioms.json"
-      evidence.parent.mkdir(parents=True, exist_ok=True)
-      save(evidence, axioms)
-      if implementation == "optimized":
-        write_optimized_index()
+      audit_generated(lean, entry, logs / "axioms.log", module)
+      write_index(implementation, audited_compact=module)
       print(f"  Installed {lean_target.relative_to(ROOT)}", flush=True)
     finally:
       for name in ("charon.log", "aeneas.log", "timings.json"):
@@ -268,8 +266,12 @@ def run_extraction(args, implementation, folder, compact, entries, queries):
     if not queries:
       return 0
 
-  charon = tool_path(args.charon, "aeneas/charon/bin/charon", "charon")
-  aeneas = tool_path(args.aeneas, "aeneas/bin/aeneas", "aeneas")
+  try:
+    charon = tool_path(args.charon, "aeneas/charon/bin/charon", "charon")
+    aeneas = tool_path(args.aeneas, "aeneas/bin/aeneas", "aeneas")
+  except ValueError as error:
+    print(error, file=sys.stderr)
+    return 1
   os.environ.setdefault("LEAN_NUM_THREADS", "4")
   if args.check_generated is not None:
     try:
@@ -360,14 +362,11 @@ def run_extraction(args, implementation, folder, compact, entries, queries):
         record["seconds"]["lean"] = phase(
           ["nice", "-n", "19", "lake", "build", module],
           LEAN, logs / f"q{query}-lean.log", f"Q{query} Lean")
-        axioms = audit_generated(fresh, entry, logs / f"q{query}-axioms.log", module)
-        evidence = EXTRACTION_EVIDENCE / implementation / f"q{query}-axioms.json"
-        evidence.parent.mkdir(parents=True, exist_ok=True)
-        save(evidence, axioms)
+        audit_generated(fresh, entry, logs / f"q{query}-axioms.log", module)
       record.update(status="completed", phase="completed", namespace=namespace)
       save(progress_path, progress)
-      write_index(lean_dir, lean_module, progress, stamp)
-    write_index(lean_dir, lean_module, progress, stamp)
+      write_index(implementation, progress)
+    write_index(implementation, progress)
     progress.update(status="completed", current_query=None)
     save(progress_path, progress)
     print(f"Completed {len(queries)} selected queries; progress: {progress_path.relative_to(ROOT)}", flush=True)
@@ -379,59 +378,57 @@ def run_extraction(args, implementation, folder, compact, entries, queries):
     progress.update(status="failed", error=str(error))
     save(progress_path, progress)
     if implementation == "optimized":
-      write_optimized_index()
+      write_index(implementation, progress)
     print(f"Extraction stopped at Q{query}: {error}", flush=True)
     return 130 if isinstance(error, KeyboardInterrupt) else 1
 
 
-def write_index(lean_dir, lean_module, progress, stamp):
-  if progress["implementation"] == "optimized":
-    write_optimized_index()
-    return
-  completed = sorted(int(q) for q, record in progress["queries"].items()
-           if record.get("status") == "completed" and record.get("source_stamp") == stamp)
-  path = lean_dir.with_suffix(".lean")
-  if path.exists() and not path.read_text().startswith("-- Generated import index"):
-    archive = EXTRACTION_RUNS / progress["implementation"] / f"previous-{path.name}"
+def write_index(implementation, progress=None, *, audited_compact=None):
+  """Index both layouts under the implementation's extraction lock."""
+  module = f"VerifiedBespoke.Joblight.{METHODS[implementation]}"
+  folder = LEAN.joinpath(*module.split("."))
+  path = folder.with_suffix(".lean")
+  logs = EXTRACTION_RUNS / implementation
+  previous = path.read_text() if path.exists() else ""
+  if previous and not previous.startswith("-- Generated import index"):
+    archive = logs / f"previous-{path.name}"
     if not archive.exists():
+      logs.mkdir(parents=True, exist_ok=True)
       shutil.copyfile(path, archive)
-  text = "-- Generated import index of successfully extracted and checked queries.\n"
-  text += "-- Each query has its own namespace; see the extraction progress.json.\n"
-  text += "".join(
-    f"import {lean_module}.{query_module(q)}.Generated\n" for q in completed
-  )
-  path.write_text(text)
 
+  optimized = implementation == "optimized"
+  if optimized and progress is None and (logs / "progress.json").is_file():
+    progress = json.loads((logs / "progress.json").read_text())
+  records = progress["queries"] if progress else {}
+  indexed = set(previous.splitlines())
+  imports = []
+  for layout in ("CompactRow", "FullRow"):
+    for generated in folder.glob(f"Q*/{layout}/Generated.lean"):
+      number = generated.parents[1].name.removeprefix("Q")
+      if not number.isdigit():
+        continue
+      line = f"import {module}.Q{number}.{layout}.Generated"
+      # Preserve checked-in imports when a checkout has no local run history.
+      include = line in indexed
+      if layout == "CompactRow":
+        include = include or line == f"import {audited_compact}"
+      elif number in records:
+        record = records[number]
+        include = record.get("status") == "completed" and (
+          optimized or record.get("source_stamp") == progress["source_stamp"]
+        )
+      if include:
+        imports.append((int(number), line))
 
-def write_optimized_index():
-  """Import the active optimized extractions, preferring compact inputs."""
-  benchmark = LEAN / "VerifiedBespoke" / "Joblight"
-  progress = EXTRACTION_RUNS / "optimized/progress.json"
-  lock_path = LEAN / ".lake" / "optimized-index.lock"
-  lock_path.parent.mkdir(parents=True, exist_ok=True)
-  with lock_path.open("a") as lock:
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    full_records = json.loads(progress.read_text())["queries"] if progress.is_file() else {}
-    modules = {}
-    for layout in ("FullRow", "CompactRow"):
-      for generated in (benchmark / "Optimized").glob(f"Q*/{layout}/Generated.lean"):
-        number = generated.parents[1].name.removeprefix("Q")
-        if not number.isdigit():
-          continue
-        if layout == "FullRow":
-          record = full_records.get(number)
-          evidence = EXTRACTION_EVIDENCE / "optimized" / f"q{number}-axioms.json"
-          if record is None and not evidence.is_file():
-            continue
-          if record is not None and record.get("status") != "completed":
-            continue
-        modules[int(number)] = f"VerifiedBespoke.Joblight.Optimized.Q{number}.{layout}.Generated"
-    text = "-- Generated import index of the active optimized extractions.\n"
-    text += "".join(f"import {modules[query]}\n" for query in sorted(modules))
-    with tempfile.TemporaryDirectory(dir=benchmark) as temporary:
-      index = Path(temporary) / "Optimized.lean"
-      index.write_text(text)
-      index.replace(benchmark / index.name)
+  header = "-- Generated import index of successfully extracted and checked queries.\n"
+  header += "-- Each query has its own namespace; see the extraction progress.json.\n"
+  if optimized:
+    header = "-- Generated import index of the active optimized extractions.\n"
+  text = header + "".join(line + "\n" for _, line in sorted(imports))
+  with tempfile.TemporaryDirectory(dir=folder.parent) as temporary:
+    index = Path(temporary) / path.name
+    index.write_text(text)
+    index.replace(path)
 
 
 if __name__ == "__main__":
