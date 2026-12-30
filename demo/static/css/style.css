@@ -80,7 +80,7 @@ select { color: inherit; background: #fff; border: 1px solid var(--line); paddin
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .stage::before, .status.running::before { animation: none; } }
 .changes { padding: 4px 12px; }
-.composer { display: flex; align-items: flex-end; gap: 10px; padding: 13px; border-top: 1px solid var(--line); }
+.composer { display: flex; align-items: center; gap: 10px; padding: 13px; border-top: 1px solid var(--line); }
 .composer-actions { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 textarea { flex: 1; min-width: 0; resize: vertical; appearance: none; background: #fff; border: 1px solid #d2d2d2; box-shadow: 0 1px 3px #00000014; padding: 8px 10px; min-height: 50px; font-size: .85rem; color: inherit; }
 .composer textarea:focus { outline: none; }

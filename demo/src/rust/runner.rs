@@ -29,13 +29,30 @@ fn table(name: &str, root: &str) -> Result<Vec<Vec<Cell>>, Box<dyn std::error::E
   Ok(rows)
 }
 
-fn measure<T>(run: impl Fn() -> T) -> Result<(), Box<dyn std::error::Error>> {
-  let _ = std::hint::black_box(run());
+fn measure<T>(progress: bool, run: impl Fn() -> Vec<T>) -> Result<(), Box<dyn std::error::Error>> {
+  if progress {
+    eprintln!("Benchmark: Warming up Rust");
+  }
+  let started = Instant::now();
+  let warmup = std::hint::black_box(run());
+  let elapsed = started.elapsed().as_nanos().max(1);
+  let row_count = warmup.len();
+  if progress {
+    eprintln!("Benchmark: Warm-up completed in {elapsed} ns. Warm-up returned {row_count} rows");
+  }
+  drop(warmup);
   let mut timings = Vec::new();
-  for _ in 0..5 {
+  for sample in 1..=5 {
+    if progress {
+      eprintln!("Benchmark: Measuring run {sample} of 5. Warm-up returned {row_count} rows");
+    }
     let started = Instant::now();
     let rows = std::hint::black_box(run());
-    timings.push(started.elapsed().as_nanos().max(1));
+    let elapsed = started.elapsed().as_nanos().max(1);
+    timings.push(elapsed);
+    if progress {
+      eprintln!("Benchmark: Completed run {sample} in {elapsed} ns");
+    }
     drop(rows);
   }
   println!("{timings:?}");

@@ -3,6 +3,9 @@
 The demo runs on the benchmark server. Browsers connect through an SSH tunnel
 and share a leaderboard for each query and dataset.
 
+`app.py` starts the server. `src/` contains the HTTP routes, session state,
+benchmark and proof workflows, and the Rust harness templates in `src/rust/`.
+
 ## Set up the server
 
 Use a Linux server with Python 3.11 or newer. Follow the repository setup for
@@ -89,6 +92,7 @@ opening a new session.
 
 Both engines warm up once and report the median of five single-threaded,
 in-memory executions. Rust compilation and data loading are outside the timer.
+Each Rust query call has a 30-second limit, including the warm-up.
 The DuckDB comparison runs outside the timer. A measured Rust revision enters
 the leaderboard once its Lean correctness proof passes.
 
@@ -99,7 +103,7 @@ The demo reads its chat and repair prompts from [prompts/](prompts/).
 Set the default model and effort, available models, per-session spending limit,
 and estimated USD rates per million tokens in [budget.toml](budget.toml).
 Restart the demo after editing it. Select a model and reasoning effort from the
-Chat header. Your choices apply to chat, repairs, and proof attempts in
+**Synthesis Arena** header. Your choices apply to chat, repairs, and proof attempts in
 that session. Deployments use the default estimated rates unless they have a
 `model_pricing_usd_per_million` override.
 **New session** starts with the full limit. Usage and estimated spend remain

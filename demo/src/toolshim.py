@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 import sys
 
-from engine import sandbox
+from .engine import sandbox
 
 
 if __name__ == "__main__":

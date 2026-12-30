@@ -16,8 +16,8 @@ import time
 import urllib.error
 import urllib.request
 
-from bench import DEMO, ROOT
-from budget import load_settings, responses_usage
+from .bench import DEMO, ROOT
+from .budget import load_settings, responses_usage
 
 DEFAULT_ENDPOINT = "https://data-systems-codex.services.ai.azure.com/openai/v1"
 SETTINGS = load_settings(DEMO / "budget.toml")
@@ -44,6 +44,7 @@ BUILD_LOCK = threading.Lock()
 RUST_QUEUE_TIMEOUT = 30
 RUST_BUILD_TIMEOUT = 60
 RUST_RUN_TIMEOUT = 30
+RUST_SETUP_CLEANUP_TIMEOUT = 120
 
 
 def supported_efforts(model):
@@ -120,7 +121,7 @@ def foundry_request(body):
 
 def cancellable_foundry_request(body, cancel):
   check_cancelled(cancel)
-  with subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--foundry-request"],
+  with subprocess.Popen([sys.executable, "-m", "demo.src.engine", "--foundry-request"], cwd=ROOT,
                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
     try:
       while True:
@@ -139,14 +140,15 @@ def cancellable_foundry_request(body, cancel):
 
 
 def model_turn(query, columns, source, history, request, diagnostics="", *, result_row="",
-               repair_context=False, model=MODEL, effort=EFFORT, on_usage=None, cancel=None):
+               repair_context=False, benchmark_failure=None, benchmark_metrics=None,
+               model=MODEL, effort=EFFORT, on_usage=None, cancel=None):
   replacement_header = "Replace the Rust file."
   if query.native:
     abi = read_prompt("joblight").format(query_number=query.number)
   else:
     schema = "\n".join(f"db.{table}: " + ", ".join(f"{n} {t}" for n, t in fields)
                        for table, fields in columns.items())
-    abi = read_prompt("tpch").format(schema=schema)
+    abi = read_prompt("generic").format(schema=schema)
   common = read_prompt("instructions").format(replacement_header=replacement_header)
   instructions = f"{common}\n\n{abi}"
   benchmark = "JOBlight" if query.benchmark == "joblight" else "TPC-H"
@@ -154,6 +156,12 @@ def model_turn(query, columns, source, history, request, diagnostics="", *, resu
              f"\n\nCurrent source:\n{source}\n\nRecent chat:\n{history}")
   if result_row:
     context += f"\n\nResult row definition from crate::schema:\n{result_row}"
+  if benchmark_metrics:
+    context += f"\n\nRecorded benchmark metrics (null means unavailable):\n{json.dumps(benchmark_metrics, indent=2)}"
+  if benchmark_failure:
+    failed_source, error = benchmark_failure
+    context += (f"\n\nMost recent Rust candidate that failed to benchmark:\n{failed_source}"
+                f"\n\nBenchmark failure for that candidate:\n{error}")
   if repair_context:
     instructions += f"\n\n{read_prompt('extraction-repair')}"
     if diagnostics:
@@ -188,7 +196,8 @@ def source_diff(before, after, name):
                                      f"a/{name}", f"b/{name}"))
 
 
-def sandbox(work, argv, *, readonly=False, data=None, extra=(), charon=False, cwd=None, output=None):
+def sandbox(work, argv, *, readonly=False, data=None, extra=(), charon=False, cwd=None, output=None,
+            benchmark_progress=False):
   args = ["bwrap", "--die-with-parent", "--unshare-all", "--clearenv",
           "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
           "--setenv", "HOME", "/tmp", "--setenv", "CARGO_HOME", "/tmp/cargo",
@@ -202,6 +211,8 @@ def sandbox(work, argv, *, readonly=False, data=None, extra=(), charon=False, cw
   args += ["--setenv", "RUSTUP_HOME", str(rustup_dir),
            "--setenv", "PATH", f"{cargo_dir}:/usr/bin:/bin",
            "--setenv", "CARGO_NET_OFFLINE", "true"]
+  if benchmark_progress:
+    args += ["--setenv", "LEANDB_BENCH_PROGRESS", "1"]
   if charon and (MIRI_SYSROOT / "lib/rustlib").is_dir():
     args += ["--setenv", "MIRI_SYSROOT", str(MIRI_SYSROOT)]
     extra = (*extra, MIRI_SYSROOT)
@@ -263,7 +274,7 @@ def extractor_source_context(diagnostics):
 
 
 def run(argv, log, *, cwd=None, env=None, timeout=180, on_line=None, secret="", limit_memory=True,
-        cancel=None, extraction_tool=None):
+        cancel=None, extraction_tool=None, check_deadline=None):
   check_cancelled(cancel)
   log.parent.mkdir(parents=True, exist_ok=True)
   # prlimit bounds generated binaries and compiler output. The process group is
@@ -278,7 +289,8 @@ def run(argv, log, *, cwd=None, env=None, timeout=180, on_line=None, secret="", 
       child = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
     try:
-      deadline = time.monotonic() + timeout
+      deadline = time.monotonic() + timeout if timeout is not None else None
+      pending_line = ""
       with raw.open("rb") as stream:
         while True:
           check_cancelled(cancel)
@@ -292,12 +304,19 @@ def run(argv, log, *, cwd=None, env=None, timeout=180, on_line=None, secret="", 
             else:
               truncated = True
             if on_line:
-              on_line(text.rstrip())
+              pending_line += text
+              if line.endswith(b"\n") or len(pending_line) >= 65536:
+                on_line(pending_line.rstrip())
+                pending_line = ""
           elif child.poll() is not None:
+            if on_line and pending_line:
+              on_line(pending_line.rstrip())
             break
           else:
             time.sleep(.15)
-          if time.monotonic() >= deadline:
+          if check_deadline:
+            check_deadline()
+          if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError(f"{executable} timed out after {timeout}s.")
     finally:
       if child.poll() is None:
@@ -325,22 +344,54 @@ def build_release(crate, logs, cancel):
 
 
 def measure(crate, dataset, logs, *, on_stage, cancel=None):
-  from bench import rust_time
+  from .bench import BENCH_PROGRESS_PREFIX, RUNS, rust_time
   on_stage(f"Waiting for the Rust benchmark slot ({RUST_QUEUE_TIMEOUT}s limit)…")
   with build_slot(cancel, timeout=RUST_QUEUE_TIMEOUT):
     on_stage(f"Building Rust in release mode ({RUST_BUILD_TIMEOUT}s limit)…")
     binary = build_release(crate, logs, cancel)
-    on_stage(f"Measuring five in-memory Rust runs ({RUST_RUN_TIMEOUT}s limit)…")
-    try:
-      run(sandbox(crate, [binary, dataset], readonly=True, data=dataset),
-          logs / "rust-run.log", timeout=RUST_RUN_TIMEOUT, cancel=cancel)
-    except TimeoutError as error:
-      raise TimeoutError(f"Rust benchmark timed out after {RUST_RUN_TIMEOUT}s.") from error
+    on_stage(f"Measuring five in-memory Rust runs ({RUST_RUN_TIMEOUT}s per query)…")
+    phase = "Loading Rust input tables"
+    phase_limit = RUST_SETUP_CLEANUP_TIMEOUT
+    phase_deadline = time.monotonic() + phase_limit
+    next_run = 0
+    query_running = False
+
+    def progress(line):
+      nonlocal phase, phase_limit, phase_deadline, next_run, query_running
+      if not line.startswith(BENCH_PROGRESS_PREFIX):
+        return
+      stage = line.removeprefix(BENCH_PROGRESS_PREFIX)
+      measured = re.match(rf"Measuring run (\d+) of {RUNS}\b", stage)
+      started = 0 if stage == "Warming up Rust" else int(measured[1]) if measured else None
+      completed = re.match(r"(?:Warm-up completed|Completed run (\d+)) in (\d+) ns\b", stage)
+      if not query_running and started == next_run and next_run <= RUNS:
+        query_running = True
+        phase = stage.split(". ", 1)[0]
+        phase_limit = RUST_RUN_TIMEOUT
+        phase_deadline = time.monotonic() + phase_limit
+      elif query_running and completed and int(completed[1] or 0) == next_run:
+        if int(completed[2]) > RUST_RUN_TIMEOUT * 1_000_000_000:
+          raise TimeoutError(f"{phase} exceeded the {RUST_RUN_TIMEOUT}s query limit.")
+        query_running = False
+        next_run += 1
+        phase = "Cleaning up Rust query results"
+        phase_limit = RUST_SETUP_CLEANUP_TIMEOUT
+        phase_deadline = time.monotonic() + phase_limit
+      elif stage != "Loading Rust input tables":
+        return
+      on_stage(f"{stage}…")
+
+    def check_deadline():
+      if time.monotonic() >= phase_deadline:
+        raise TimeoutError(f"{phase} timed out after {phase_limit}s.")
+
+    run(sandbox(crate, [binary, dataset], readonly=True, data=dataset, benchmark_progress=True),
+        logs / "rust-run.log", timeout=None, on_line=progress, cancel=cancel, check_deadline=check_deadline)
   return rust_time(logs / "rust-run.log")
 
 
 def check_projected_results(query, columns, crate, dataset, report, *, on_stage, cancel=None):
-  from bench import compare_projected_rows, duckdb, write_harness
+  from .bench import compare_projected_rows, duckdb, write_harness
   on_stage("Waiting for the Rust benchmark slot to compare results…")
   with build_slot(cancel, timeout=RUST_QUEUE_TIMEOUT):
     write_harness(query, columns, crate)
@@ -467,7 +518,7 @@ def proof_environment():
 
 
 def check_proof_inputs(query, workspace, on_line):
-  run([sys.executable, DEMO / "proof_setup.py", str(query.number)], workspace / "proof-setup.log",
+  run([sys.executable, Path(__file__).with_name("proof_setup.py"), str(query.number)], workspace / "proof-setup.log",
       cwd=workspace, env=proof_environment(), timeout=3600, on_line=on_line, limit_memory=False)
 
 

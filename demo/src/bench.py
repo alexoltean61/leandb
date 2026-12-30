@@ -10,17 +10,17 @@ from pathlib import Path
 import re
 import shutil
 from statistics import median
-import sys
 import time
 
 import duckdb
 
-DEMO = Path(__file__).resolve().parent
-ROOT = DEMO.parent
-sys.path.insert(0, str(ROOT))
 from e2e.duckdb_oracle import csv_select, query_tables, sql_string, table_columns
 
+DEMO = Path(__file__).resolve().parents[1]
+ROOT = DEMO.parent
+RUST_HARNESSES = Path(__file__).resolve().parent / "rust"
 RUNS = 5
+BENCH_PROGRESS_PREFIX = "Benchmark: "
 JOB_DATA = Path(os.environ.get("DEMO_JOB_DATA", ROOT / "data/imdb/sf1")).resolve()
 TPCH_SCALE = float(os.environ.get("DEMO_TPCH_SCALE", ".01"))
 TITLE_YEAR = ("title", "titles", ("id", "production_year"))
@@ -150,7 +150,8 @@ def prepare(query, directory):
 
 def generic_source(columns):
   fields = "".join(f"  pub {table}: Vec<Vec<Cell>>,\n" for table in columns)
-  return f"""pub enum Cell {{
+  return f"""#[derive(Clone)]
+pub enum Cell {{
   Null,
   Int(i64),
   Decimal(i64, u8),
@@ -172,16 +173,20 @@ pub fn run(db: &Db) -> Vec<Vec<Cell>> {{
 def generic_harness(columns):
   fields = "\n".join(f'    {table}: table("{table}", &root)?,' for table in columns)
   return f"""use demo_query::{{Cell, Db, run}};
-{(DEMO / 'runner.rs').read_text()}
+{(RUST_HARNESSES / 'runner.rs').read_text()}
 fn main() -> Result<(), Box<dyn std::error::Error>> {{
   let root = std::env::args().nth(1).ok_or("data directory required")?;
+  let progress = std::env::var_os("LEANDB_BENCH_PROGRESS").is_some();
+  if progress {{
+    eprintln!("Benchmark: Loading Rust input tables");
+  }}
   let db = Db {{
 {fields}
   }};
   if let Some(path) = std::env::args().nth(2) {{
     return write_projected_rows(&path, run(&db));
   }}
-  measure(|| run(&db))
+  measure(progress, || run(&db))
 }}
 """
 
@@ -242,7 +247,7 @@ def write_harness(query, columns, root, result_row=""):
                        for (table, field, names), row in NATIVE_LAYOUTS[query.number])
     path = root / "src/bin/demo_query.rs"
     output_format = '"' + r"\t".join(["{}"] * len(output_fields)) + '"'
-    source = ((DEMO / "native.rs.in").read_text().replace("{QUERY}", str(query.number))
+    source = ((RUST_HARNESSES / "native.rs.in").read_text().replace("{QUERY}", str(query.number))
               .replace("{FIELDS}", fields).replace("{OUTPUT_FORMAT}", output_format)
               .replace("{OUTPUT_FIELDS}", ", ".join(f"row.{field}" for field in output_fields)))
   else:
@@ -294,10 +299,34 @@ def compare_projected_rows(query, columns, dataset, rust_rows, work):
   return expected == actual and filecmp.cmp(sorted_duckdb, sorted_rust, shallow=False), expected, actual
 
 
+def rust_metrics(path):
+  samples = []
+  metrics = {"complete": False, "warmup_rows": None, "last_stage": None}
+  if path.is_file():
+    with path.open() as log:
+      for line in log:
+        if line.startswith(BENCH_PROGRESS_PREFIX):
+          stage = line.removeprefix(BENCH_PROGRESS_PREFIX).strip()
+          metrics["last_stage"] = stage
+          if count := re.search(r"Warm-up returned (\d+) rows$", stage):
+            metrics["warmup_rows"] = int(count[1])
+          if sample := re.fullmatch(r"Completed run (\d+) in (\d+) ns", stage):
+            if int(sample[1]) == len(samples) + 1 and len(samples) < RUNS:
+              samples.append(int(sample[2]))
+          continue
+        try:
+          timings = json.loads(line)
+        except ValueError:
+          continue
+        if isinstance(timings, list) and len(timings) == RUNS and all(type(t) is int and t > 0 for t in timings):
+          samples = timings
+          metrics["complete"] = True
+  metrics["samples_ms"] = [sample / 1e6 for sample in samples]
+  return metrics
+
+
 def rust_time(path):
-  with path.open() as output:
-    timings = json.loads(output.readline())
-  if (not isinstance(timings, list) or len(timings) != RUNS
-      or any(type(t) is not int or t <= 0 for t in timings)):
+  metrics = rust_metrics(path)
+  if not metrics["complete"]:
     raise ValueError("Invalid Rust execution timings.")
-  return median(timings) / 1e6
+  return median(metrics["samples_ms"])
