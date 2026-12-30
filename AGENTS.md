@@ -25,7 +25,8 @@ at the query root as `Spec.lean` and `Contract.lean`.
 ## Isolated proof attempts
 
 Use `scripts/proof/prove-joblight.py` for fresh attempts. The launcher checks
-the extraction and contract before starting Codex. Use `--check-sandbox` to
+the stored `Generated.lean`, `Spec.lean`, and `Contract.lean` before starting
+Codex and reports any missing inputs. Use `--check-sandbox` to
 test isolation without a model call and `--check-only` to audit an existing proof.
 
 Start with an empty `Correctness.lean` and fresh `Auxs/`. Keep any legacy
@@ -53,7 +54,9 @@ solution with type `ProofContract.ExpectedSolution`. Set
 
 After extracting a Rust entry point with Charon and Aeneas, build the generated Lean module and check both its source and its axiom dependencies before reporting success.
 
-Before starting a proof agent, rerun extraction in a separate output directory and compare the generated Lean with the stored `Generated.lean`. Stop on differences and preserve both files for review.
+Before starting a proof agent, build and audit the stored `Generated.lean`.
+Run extraction separately when the Rust entry point changes or its generated
+Lean is missing. Keep the stored extraction fixed during proof setup and runs.
 
 - Inspect the generated Lean module for explicit `axiom` declarations, opaque stand-ins for Rust definitions, and uses of `sorry` or `admit`.
 - In a temporary Lean file, import the generated module and run `#print axioms` on each extracted entry point. Run the file with `lake env lean` from the `lean/` directory.

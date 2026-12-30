@@ -74,8 +74,11 @@ keeps the system-wide `AppArmor` restriction enabled.
 The following proves Q61's optimized implementation correct:
 
 ```sh
-python3 scripts/proof/prove-joblight.py --implementation optimized --query 61
+python3 scripts/proof/prove-joblight.py --implementation optimized --query 61 --provider openai
 ```
+
+For Azure AI Foundry, use `--provider azure` and set `FOUNDRY_API_KEY` or enter
+the key when prompted. Use `--foundry-url` to configure a different endpoint.
 
 Add `--check-only` to build and audit the checked-in proof without starting Codex.
 

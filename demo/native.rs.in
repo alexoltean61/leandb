@@ -1,0 +1,45 @@
+use joblight::optimized::compact::q{QUERY}::*;
+use std::io::{BufRead, Write};
+use std::time::Instant;
+
+fn load<const N: usize, T>(
+  root: &str,
+  name: &str,
+  row: impl Fn([i32; N]) -> T,
+) -> Result<Vec<T>, Box<dyn std::error::Error>> {
+  let file = std::fs::File::open(format!("{root}/{name}.tsv"))?;
+  let mut rows = Vec::new();
+  for line in std::io::BufReader::new(file).lines() {
+    let line = line?;
+    let fields = line.split('\t').map(str::parse).collect::<Result<Vec<i32>, _>>()?;
+    rows.push(row(fields.try_into().map_err(|_| "wrong column count")?));
+  }
+  Ok(rows)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+  let root = std::env::args().nth(1).ok_or("data directory required")?;
+  let db = CompactDb {
+{FIELDS}
+  };
+
+  if let Some(path) = std::env::args().nth(2) {
+    let mut output = std::io::BufWriter::new(std::fs::File::create(path)?);
+    for row in q{QUERY}_compact(&db) {
+      writeln!(output, {OUTPUT_FORMAT}, {OUTPUT_FIELDS})?;
+    }
+    output.flush()?;
+    return Ok(());
+  }
+
+  let _ = std::hint::black_box(q{QUERY}_compact(&db));
+  let mut timings = Vec::new();
+  for _ in 0..5 {
+    let started = Instant::now();
+    let rows = std::hint::black_box(q{QUERY}_compact(&db));
+    timings.push(started.elapsed().as_nanos().max(1));
+    drop(rows);
+  }
+  println!("{timings:?}");
+  Ok(())
+}

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LeanDB</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="identity">
+      <span class="mark" aria-hidden="true">❐</span>
+      <strong>LeanDB</strong>
+    </div>
+    <div class="participant">
+      <label for="participant">Leaderboard name</label>
+      <input id="participant" maxlength="36" placeholder="Guest" autocomplete="nickname">
+      <button type="button" id="new-session" class="quiet">New session</button>
+    </div>
+  </header>
+  <main>
+    <div class="workbench">
+      <section class="card query-card" aria-labelledby="query-title">
+        <div class="section-head">
+          <h1 id="query-title">Query</h1>
+          <div class="selectors">
+            <label for="benchmark" class="sr-only">Benchmark</label>
+            <select id="benchmark"><option value="joblight">JOBlight</option><option value="tpch">TPC-H</option></select>
+            <label for="query" class="sr-only">Query number</label>
+            <select id="query"></select>
+          </div>
+        </div>
+        <div class="sql-toolbar">
+          <span id="sql-meta"></span>
+          <button type="button" id="copy-sql" class="quiet" aria-label="Copy SQL" title="Copy SQL">📋</button>
+        </div>
+        <pre class="sql"><code id="sql"></code></pre>
+      </section>
+
+      <section class="card timing-card" aria-labelledby="timing-title">
+        <div class="section-head"><h2 id="timing-title">Execution time [ms] (in-memory)</h2></div>
+        <div id="chart" class="chart" role="img" aria-label="Query execution time"></div>
+        <div class="timing-footer muted">
+          <span>Median of 5 runs</span>
+          <span id="comparison" hidden></span>
+        </div>
+      </section>
+
+      <section class="card chat-card" aria-labelledby="chat-title">
+        <div class="section-head">
+          <h2 id="chat-title">Rust Implementation</h2>
+          <span id="model-budget" class="muted model-budget" hidden></span>
+        </div>
+        <div id="stage" class="stage" role="status" hidden></div>
+        <div id="messages" class="messages" aria-live="polite"></div>
+        <div id="changes" class="changes" hidden><button type="button" class="quiet" id="view-diff">View Rust diff</button></div>
+        <form id="chat" class="composer">
+          <label for="prompt" class="sr-only">Chat prompt</label>
+          <textarea id="prompt" rows="2" maxlength="8000" placeholder="Ask about the query or request a Rust implementation…"></textarea>
+          <div class="composer-actions">
+            <span id="composer-model" class="composer-model"></span>
+            <button type="submit" id="send" aria-label="Send prompt" title="Send prompt"></button>
+            <button type="button" id="stop" aria-label="Stop" title="Stop" hidden></button>
+          </div>
+        </form>
+      </section>
+
+      <aside class="side">
+        <section class="card" aria-labelledby="verification-title">
+          <div class="section-head"><h2 id="verification-title">Verification</h2></div>
+          <div class="verification-tabs" id="verification-tabs" role="tablist" aria-labelledby="verification-title">
+            <button type="button" id="aeneas-tab" role="tab" aria-controls="aeneas-panel" aria-selected="true">
+              <span class="verification-number" aria-hidden="true">1<span id="aeneas-tab-check" class="verification-check" hidden>✅</span></span>
+              Aeneas
+            </button>
+            <button type="button" id="duckdb-tab" role="tab" aria-controls="duckdb-panel" aria-selected="false" tabindex="-1">
+              <span class="verification-number" aria-hidden="true">2<span id="duckdb-tab-check" class="verification-check" hidden>✅</span></span>
+              Optional DuckDB check
+            </button>
+            <button type="button" id="proof-tab" role="tab" aria-controls="proof-panel" aria-selected="false" tabindex="-1">
+              <span class="verification-number" aria-hidden="true">3<span id="proof-tab-check" class="verification-check" hidden>✅</span></span>
+              Correctness proof
+            </button>
+          </div>
+          <div class="verification" id="aeneas-panel" role="tabpanel" aria-labelledby="aeneas-tab">
+            <div class="verify-row"><span>Aeneas extraction</span><span class="status" id="extract-status">Unchecked</span></div>
+            <button type="button" class="secondary" id="extract">Check extraction</button>
+            <button type="button" class="secondary" id="repair" hidden>Check whether repairable</button>
+            <button type="button" class="secondary" id="review-repair" hidden>Check proposed repair</button>
+            <ul id="extraction-files" class="files" aria-label="Rust and extracted Lean files"></ul>
+          </div>
+          <div class="verification" id="duckdb-panel" role="tabpanel" aria-labelledby="duckdb-tab" tabindex="0" hidden>
+            <div class="verify-row"><span id="result-label">Sorted projected rows</span><span class="status" id="result-status">Unchecked</span></div>
+            <button type="button" class="secondary" id="check-result" disabled>Check DuckDB result</button>
+          </div>
+          <div class="verification" id="proof-panel" role="tabpanel" aria-labelledby="proof-tab" hidden>
+            <div class="verify-row"><span>Correctness proof</span><span class="status" id="proof-status">Unproved</span></div>
+            <button type="button" class="secondary" id="prepare-proof" hidden disabled>Prepare proof inputs</button>
+            <button type="button" class="secondary" id="prove" hidden disabled>Start proof</button>
+            <p id="proof-note" class="muted"></p>
+            <ul id="files" class="files" aria-label="Lean files"></ul>
+          </div>
+        </section>
+        <section class="card leaderboard-card" aria-labelledby="leaderboard-title">
+          <div class="section-head"><h2 id="leaderboard-title">Leaderboard</h2><span id="leaderboard-query" class="muted"></span></div>
+          <ol id="leaders" class="leaders" tabindex="0" aria-labelledby="leaderboard-title leaderboard-query"></ol>
+        </section>
+      </aside>
+    </div>
+    <p id="error" class="error" role="alert" hidden></p>
+  </main>
+  <dialog id="artifact" aria-labelledby="artifact-title">
+    <div class="section-head">
+      <h2 id="artifact-title"></h2>
+      <form method="dialog" class="artifact-actions">
+        <button type="button" class="secondary" id="apply" hidden>Apply repair</button>
+        <button class="quiet">Close</button>
+      </form>
+    </div>
+    <pre id="artifact-body"></pre>
+  </dialog>
+</body>
+</html>

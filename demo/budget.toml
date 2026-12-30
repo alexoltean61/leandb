@@ -1,0 +1,12 @@
+[budget]
+limit_usd = 10.00
+
+[model]
+name = "gpt-6.2-sol"
+
+# Estimated USD per million tokens. Update these when changing the model or Azure rates.
+[pricing_usd_per_million]
+input = 2.00
+cached_input = 0.10
+cache_write_input = 2.50
+output = 10.00

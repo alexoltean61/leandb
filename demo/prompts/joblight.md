@@ -1,0 +1,1 @@
+Return the complete `optimized/compact/q{query_number}.rs` file. Keep the existing struct declarations, imports from `crate::schema`, and `q{query_number}_compact` signature. You may replace the function body and add pure helpers in this same file. Implement the query without calling the repository's query planners. The Rust entry point returns joined IDs.

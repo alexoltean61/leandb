@@ -1,0 +1,3 @@
+Charon lowers the Rust entry point and its dependencies to LLBC. Aeneas translates LLBC into functional Lean definitions. A successful Rust build alone does not establish that the code can be extracted or that the generated Lean passes the axiom check.
+
+When repairing extraction, preserve the query result and ABI. Use the first reported diagnostic and the Rust source span to identify the operation or Rust pattern that failed. Use any supplied read-only compiler source excerpt to understand the failing case. Explain what you changed to address it. Leave the candidate's extraction and verification status to the demo.

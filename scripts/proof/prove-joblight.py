@@ -7,6 +7,7 @@ import getpass
 import hashlib
 from importlib import import_module
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -31,14 +32,17 @@ Workspace = import_module("scripts.proof.manage-proof-workspace").Workspace
 LEAN = ROOT / "lean"
 MODEL = "gpt-6.2-sol"
 EFFORT = "medium"
+DEFAULT_FOUNDRY_URL = "https://data-systems-codex.services.ai.azure.com/openai/v1"
 # Standard short-context USD per million tokens. The CLI reports turn totals.
 PRICES = {"input": 2.0, "cached_input": 0.10, "cache_write_input": 2.50, "output": 10.0}
 PRICING_URL = "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
-PLACEHOLDER = re.compile(r"(?m)^\s*(?:axiom|opaque)\b|\b(?:sorry|admit)\b")
+PLACEHOLDER = re.compile(
+  r"(?m)^[ \t]*(?:(?:private|protected|noncomputable|unsafe)[ \t]+)*(?:axiom|opaque)\b"
+  r"|\b(?:sorry|admit)\b")
 USAGE_FIELDS = ("input_tokens", "cached_input_tokens", "output_tokens",
         "reasoning_output_tokens", "cache_write_input_tokens")
-KEY_NAMES = ("CODEX_API_KEY", "OPENAI_API_KEY")
+KEY_NAMES = ("CODEX_API_KEY", "OPENAI_API_KEY", "FOUNDRY_API_KEY")
 LEAN_MCP_TOOLS = (
   "lean_goal", "lean_term_goal", "lean_diagnostic_messages", "lean_hover_info",
   "lean_file_outline", "lean_local_search", "lean_declaration_file",
@@ -75,8 +79,8 @@ def create_run_directory(results, started_at):
       directory = results / f"{name}-{suffix:04d}"
 
 
-def prepare_generated_sources(target, query, implementation, lean_module, namespace, entry, source):
-  """Create missing SQL-derived inputs, or reject stale files without overwriting them."""
+def validate_catalog_sources(target, query, implementation, lean_module, namespace, entry, source):
+  """Check that stored catalog inputs still match the SQL and extracted entry point."""
   sql = ROOT / contracts.SQL_SOURCE
   statements = [line.strip() for line in sql.read_text().splitlines() if line.strip()]
   if query > len(statements):
@@ -88,18 +92,9 @@ def prepare_generated_sources(target, query, implementation, lean_module, namesp
                           statements[query - 1], source)
   outputs = {spec_file: spec, contract_file: contract}
   for path, expected in outputs.items():
-    if path.exists() and path.read_text() != expected:
+    if path.read_text() != expected:
       raise ValueError(f"{path.relative_to(ROOT)} differs from generated SQL input. "
               "Review it before replacing it.")
-  for path, expected in outputs.items():
-    if not path.exists():
-      try:
-        with path.open("x") as out:
-          out.write(expected)
-      except FileExistsError:
-        if path.read_text() != expected:
-          raise ValueError(f"{path.relative_to(ROOT)} changed during generation")
-      print(f"Generated {path.relative_to(ROOT)}", flush=True)
   return sql
 
 
@@ -188,27 +183,27 @@ def check_sandbox(workspace, log=None):
                         stderr=subprocess.STDOUT if log else None).returncode
 
 
-def cost(usage):
+def cost(usage, rates):
   cached = usage["cached_input_tokens"]
   written = usage["cache_write_input_tokens"]
   uncached = max(0, usage["input_tokens"] - cached - written)
-  return round((uncached * PRICES["input"] + cached * PRICES["cached_input"]
-         + written * PRICES["cache_write_input"]
-         + usage["output_tokens"] * PRICES["output"]) / 1_000_000, 10)
+  return round((uncached * rates["input"] + cached * rates["cached_input"]
+         + written * rates["cache_write_input"]
+         + usage["output_tokens"] * rates["output"]) / 1_000_000, 10)
 
 
 def report_metrics(report, metrics, start, timing_log):
   usage = metrics["usage_events"]
+  rates = report["pricing_usd_per_million"]
   no_usage = None if report["codex_started"] else 0
   totals = metrics if usage else {**metrics, **dict.fromkeys(USAGE_FIELDS, no_usage)}
   return {
     **totals,
     "elapsed_seconds": round(time.monotonic() - start, 3),
     "lean_timing": lean_timing.summarize(timing_log),
-    "estimated_cost_usd": cost(metrics) if usage else no_usage,
+    "estimated_cost_usd": (cost(metrics, rates) if rates else None) if usage else no_usage,
     "cost_basis": "Standard short-context text-token estimate using reported usage",
-    "pricing_usd_per_million": PRICES,
-    "pricing_url": PRICING_URL,
+    "pricing_url": PRICING_URL if report["model"] == MODEL and rates == PRICES else None,
   }
 
 
@@ -254,7 +249,7 @@ def lean_mcp_python(env):
 
 def lean_mcp_options(interpreter, permissions, scratch):
   args = [
-    "-u", "CODEX_API_KEY", "-u", "OPENAI_API_KEY",
+    *(flag for name in KEY_NAMES for flag in ("-u", name)),
     "codex", "sandbox", *permissions, "--permission-profile", "joblight-proof",
     "--cd", str(LEAN), "--", "/usr/bin/env",
     f"LEAN_PROJECT_PATH={LEAN}", f"TMPDIR={scratch}",
@@ -273,12 +268,27 @@ def lean_mcp_options(interpreter, permissions, scratch):
   return options
 
 
-def run_codex(prompt, key, env, directory, metrics, permissions, mcp_options, workspace):
+def provider_options(provider, foundry_url):
+  if provider == "openai":
+    return ["-c", 'model_provider="openai"']
+  return [
+    "--web-search", "disabled",
+    "-c", 'model_provider="foundry"',
+    "-c", 'model_providers.foundry.name="Azure AI Foundry"',
+    "-c", f"model_providers.foundry.base_url={json.dumps(foundry_url)}",
+    "-c", 'model_providers.foundry.env_key="FOUNDRY_API_KEY"',
+    "-c", 'model_providers.foundry.wire_api="responses"',
+    "-c", "model_providers.foundry.supports_websockets=false",
+  ]
+
+
+def run_codex(prompt, key, key_name, env, directory, metrics, permissions, options, mcp_options, workspace,
+              usage_log=None, model=MODEL):
   command = [
     *workspace.command(), "codex", "exec", "--skip-git-repo-check", "--json", "--ephemeral", "--ignore-user-config",
-    "--model", MODEL, *permissions, *mcp_options,
+    "--model", model, *permissions, *options, *mcp_options,
     "--effort", EFFORT,
-    "-c", 'shell_environment_policy.filters={CODEX_API_KEY="exclude", OPENAI_API_KEY="exclude"}',
+    "-c", 'shell_environment_policy.filters={CODEX_API_KEY="exclude", OPENAI_API_KEY="exclude", FOUNDRY_API_KEY="exclude"}',
     "-c", f'shell_environment_policy.set.PATH={json.dumps(env["PATH"])}',
     "--cd", str(ROOT), "-",
   ]
@@ -288,7 +298,7 @@ def run_codex(prompt, key, env, directory, metrics, permissions, mcp_options, wo
     prompt_file.write(prompt)
     prompt_file.seek(0)
     process = subprocess.Popen(
-      command, cwd=ROOT, env={**env, "CODEX_API_KEY": key},
+      command, cwd=ROOT, env={**env, key_name: key},
       stdin=prompt_file, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
       text=True, encoding="utf-8", errors="replace", start_new_session=True,
     )
@@ -311,9 +321,18 @@ def run_codex(prompt, key, env, directory, metrics, permissions, mcp_options, wo
             metrics["usage_events"] += 1
             for name in USAGE_FIELDS:
               metrics[name] += usage.get(name) or 0
+            if usage_log:
+              with usage_log.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({name: usage.get(name, 0) for name in USAGE_FIELDS}) + "\n")
+              print("Model usage reported.", flush=True)
         elif kind == "thread.started":
           metrics["thread_id"] = event.get("thread_id")
         elif kind in ("error", "turn.failed"):
+          if kind == "turn.failed":
+            error = event.get("error")
+            message = error.get("message") if isinstance(error, dict) else error
+            if isinstance(message, str) and message.strip():
+              metrics["agent_error"] = message.strip()[:1000]
           print(line, end="", flush=True)
         elif kind in ("item.started", "item.completed"):
           item = event.get("item", {})
@@ -340,8 +359,12 @@ def build_lean(module, log, env, prefix=()):
   lake_dir.mkdir(exist_ok=True)
   with (lake_dir / "proof-launcher-build.lock").open("a") as lock, log.open("w") as output:
     fcntl.flock(lock, fcntl.LOCK_EX)
-    subprocess.run([*prefix, "lake", "build", module], cwd=LEAN, env=env,
-                   stdout=output, stderr=subprocess.STDOUT, check=True)
+    result = subprocess.run([*prefix, "lake", "build", module], cwd=LEAN, env=env,
+                            stdout=output, stderr=subprocess.STDOUT, check=False)
+  if result.returncode:
+    lines = log.read_text(errors="replace").splitlines()
+    diagnostics = [line[:400] for line in lines if line.startswith("error:")][:3]
+    raise RuntimeError("\n".join([f"Lean build failed for {module}.", *diagnostics, f"Log: {log}"]))
 
 
 def contract_namespace(solution):
@@ -364,48 +387,15 @@ def prepare_contract(contract_module, contract, solution, directory, env):
   print(f"Fixed solution contract checked: {expected}", flush=True)
 
 
-def require_fresh_extraction(implementation, query, layout, directory, env, report):
-  log = directory / "extraction-check.log"
-  print(f"Re-extracting {implementation} Q{query}; log {log}", flush=True)
-  command = [
-    sys.executable, str(ROOT / "scripts/extraction/extract-joblight.py"), implementation,
-    "--queries", str(query), "--input-layout", layout,
-    "--check-generated", str(directory / "extraction"),
-  ]
-  with log.open("w") as output:
-    result = subprocess.run(
-      command,
-      cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT, check=False,
-    )
-  extraction = directory / "extraction" / f"q{query}"
-  timing_file = extraction / "timings.json"
-  if timing_file.is_file():
-    timings = json.loads(timing_file.read_text())
-    report["extraction_seconds"] = timings
-    durations = ", ".join(f"{tool} {timings[key]:.3f} s"
-                          for key, tool in (("charon", "Charon"), ("aeneas", "Aeneas"))
-                          if key in timings)
-    print(f"Extraction time for Q{query}: {durations}", flush=True)
-  if result.returncode != 0:
-    lines = log.read_text(errors="replace").strip().splitlines()
-    reason = lines[-1] if lines else f"exit code {result.returncode}"
-    raise RuntimeError(f"fresh extraction check failed: {reason} (log: {log})")
-  return json.loads((extraction / "axioms.json").read_text())
-
-
 def load_contract(target, query, implementation, lean_module, namespace, entry, source, protected):
   contract_file = target / "Contract.lean"
   spec_file = target / "Spec.lean"
   header = (contracts.COMPACT_CATALOG_HEADER if lean_module.endswith(".CompactRow")
             else contracts.CATALOG_HEADER)
-  generated_contract = any(
-    path.is_file() and path.read_text().startswith(header)
-    for path in (spec_file, contract_file)
-  )
-  if generated_contract or not contract_file.is_file():
-    sql = prepare_generated_sources(target, query, implementation, lean_module, namespace, entry, source)
-    protected.extend((sql, spec_file, contract_file))
   contract = contract_file.read_text()
+  if contract.startswith(header) or spec_file.read_text().startswith(header):
+    sql = validate_catalog_sources(target, query, implementation, lean_module, namespace, entry, source)
+    protected.extend((sql, spec_file, contract_file))
   names = re.findall(r"(?m)^-- Proof solution: ([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)[ \t]*$", contract)
   if len(names) != 1:
     raise ValueError(f"{contract_file} must have one '-- Proof solution: <qualified name>' line")
@@ -414,12 +404,25 @@ def load_contract(target, query, implementation, lean_module, namespace, entry, 
   return contract, names[0]
 
 
+class MissingLeanDeclaration(RuntimeError):
+  def __init__(self, name, log):
+    super().__init__(f"Missing expected Lean declaration `{name}`. See {log}")
+    self.name = name
+
+
 def audit_axioms(audit, names, log, env, prefix=()):
   result = subprocess.run([*prefix, "lake", "env", "lean", str(audit)], cwd=LEAN, env=env,
                           capture_output=True, text=True, check=False)
-  log.write_text(result.stdout + result.stderr)
+  output = result.stdout + result.stderr
+  log.write_text(output)
   if result.returncode != 0:
-    raise RuntimeError(f"Lean axiom audit failed; see {log}")
+    missing = next((name for name in names if f"Unknown constant `{name}`" in output
+                    or f"Unknown identifier `{name}`" in output), None)
+    if missing:
+      raise MissingLeanDeclaration(missing, log)
+    diagnostic = re.search(r"(?m)^.*?:\d+:\d+: error(?:\([^\n]*?\))?: ([^\n]+)", output)
+    detail = f" {diagnostic[1]}" if diagnostic else ""
+    raise RuntimeError(f"Lean axiom check failed.{detail} See {log}")
   checks = {}
   for name in names:
     match = re.search(rf"(?m)^'{re.escape(name)}' depends on axioms: \[([^\]]*)\]$", result.stdout)
@@ -435,7 +438,20 @@ def audit_axioms(audit, names, log, env, prefix=()):
   return checks
 
 
-def verify(lean_module, contract, solution, entry, directory, env, workspace=None):
+def audit_stored_extraction(lean_module, entry, directory, env):
+  generated_module = f"{lean_module}.Generated"
+  print(f"Building and checking axioms for {generated_module}", flush=True)
+  build_lean(generated_module, directory / "generated-build.log", env)
+  audit = directory / "ExtractionAudit.lean"
+  audit.write_text(f"import {generated_module}\n#print axioms {entry}\n")
+  return audit_axioms(audit, (entry,), directory / "extraction-axioms.log", env)
+
+
+def counterexample_name(solution, query):
+  return f"{solution.rsplit('.', 1)[0]}.q{query}_no_solution_with_expected_hyp"
+
+
+def verify(lean_module, contract, solution, entry, directory, env, workspace=None, *, counterexample):
   audit = directory / "Audit.lean"
   namespace = contract_namespace(solution)
   audit.write_text(
@@ -462,7 +478,25 @@ def verify(lean_module, contract, solution, entry, directory, env, workspace=Non
     prefix = workspace.command(audit=True)
   try:
     build_lean(f"{lean_module}.Correctness", directory / "lean-build.log", env, prefix)
-    return audit_axioms(audit, (entry, solution), directory / "axioms.log", env, prefix)
+    try:
+      return audit_axioms(audit, (entry, solution), directory / "axioms.log", env, prefix)
+    except MissingLeanDeclaration as missing:
+      if missing.name != solution:
+        raise
+      audit.write_text(
+        f"import {lean_module}.Correctness\n{contract}\n"
+        "private theorem checkedRefutation :\n"
+        f"    ¬ ∃ solution : {namespace}.ExpectedSolution,\n"
+        f"      solution.hyp = {namespace}.expectedHyp :=\n"
+        f"  {counterexample}\n"
+        f"#print axioms {entry}\n#print axioms {counterexample}\n"
+      )
+      try:
+        return audit_axioms(audit, (entry, counterexample), directory / "counterexample-axioms.log", env, prefix)
+      except MissingLeanDeclaration as absent:
+        if absent.name != counterexample:
+          raise
+        raise missing from None
   finally:
     if workspace:
       with (directory / "scratch/lean-timings.jsonl").open("ab") as output:
@@ -496,6 +530,10 @@ Preserve generated code, Rust source, existing proof contracts, and FOL semantic
 Do not add axioms, opaque stubs, sorry, admit, or changes outside this proof.
 Leave commits and pushes to the proof launcher after its verification checks pass.
 Run `lake build {lean_module}.Correctness` from lean/ and audit the entry point and solution.
+If you find a counterexample, define the witness database and prove it meets the
+fixed hypothesis. In the same namespace as the requested solution, export
+`{counterexample_name(solution, query)}` with this type:
+`¬ ∃ solution : {namespace}.ExpectedSolution, solution.hyp = {namespace}.expectedHyp`.
 If blocked, report the precise remaining Lean goals.
 
 Trusted Lean check (the launcher imports {lean_module}.Correctness):
@@ -507,6 +545,11 @@ def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--implementation", required=True, choices=METHODS)
   parser.add_argument("--query", type=int, default=1)
+  parser.add_argument("--model", default=MODEL, help="model to run for a live proof attempt")
+  parser.add_argument("--pricing-json", help="estimated USD per million tokens as a JSON object")
+  parser.add_argument("--provider", choices=("azure", "openai"), help="required for live proof attempts")
+  parser.add_argument("--foundry-url", help="override the Azure AI Foundry endpoint")
+  parser.add_argument("--usage-log", type=Path, help="append reported token usage as JSON lines")
   parser.add_argument("--input-layout", choices=("CompactRow", "FullRow"),
             help="proof layout (CompactRow by default when a compact Rust entry point exists)")
   parser.add_argument("--protect", type=Path, action="append", default=[],
@@ -516,17 +559,31 @@ def main():
   parser.add_argument("--publish", action=argparse.BooleanOptionalAction, default=True,
             help="commit and push the verified query proof after a run (default: on)")
   checks = parser.add_mutually_exclusive_group()
-  checks.add_argument("--check-only", action="store_true", help="build and audit an existing proof without Codex")
+  checks.add_argument("--check-only", action="store_true", help="build and check an existing proof without Codex")
   checks.add_argument("--publish-only", action="store_true",
             help="verify and publish an existing proof without Codex")
   checks.add_argument("--prepare-only", action="store_true",
-            help="install a missing extraction and check the solution contract without Codex")
+            help="check the stored extraction and solution contract without Codex")
   checks.add_argument("--check-sandbox", action="store_true", help="test proof isolation without an API call")
   args = parser.parse_args()
+  rates = PRICES if args.model == MODEL else None
+  if args.pricing_json is not None:
+    try:
+      rates = json.loads(args.pricing_json)
+    except json.JSONDecodeError:
+      parser.error("--pricing-json must be a JSON object with pricing rates")
+    if (not isinstance(rates, dict) or rates.keys() != PRICES.keys()
+        or any(type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0 for rate in rates.values())):
+      parser.error("--pricing-json must provide nonnegative input, cached_input, cache_write_input, and output rates")
   if args.query < 1:
     parser.error("--query must be positive")
   if args.publish_only and not args.publish:
     parser.error("--publish-only and --no-publish cannot be used together")
+  offline = args.prepare_only or args.check_only or args.publish_only or args.check_sandbox
+  if not offline and args.provider is None:
+    parser.error("live proof attempts require --provider azure or --provider openai")
+  if args.foundry_url is not None and (args.provider != "azure" or not args.foundry_url.startswith("https://")):
+    parser.error("--foundry-url requires --provider azure and an HTTPS endpoint")
   implementation = args.implementation
   query = args.query
   lean_module = f"VerifiedBespoke.Joblight.{METHODS[implementation]}.Q{query}"
@@ -541,11 +598,16 @@ def main():
   if any(not path.is_file() for path in args.protect):
     parser.error("--protect requires an existing file")
   env = os.environ.copy()
-  keys = [env.pop(name, "") for name in KEY_NAMES]
-  install_missing = args.prepare_only and not generated.exists() and not generated.is_symlink()
-  if not generated.is_file() and not install_missing:
-    parser.error(f"missing extraction at {generated.relative_to(ROOT)}\n"
-                 "Run this command with --prepare-only first.")
+  keys = {name: env.pop(name, "").strip() for name in KEY_NAMES}
+  missing = [path for path in (generated, target / "Spec.lean", target / "Contract.lean")
+             if not path.is_file()]
+  if missing:
+    message = "missing proof inputs:\n" + "\n".join(f"  {path.relative_to(ROOT)}" for path in missing)
+    if generated in missing:
+      message += ("\nTo create Generated.lean, run:\n"
+                  f"  python3 scripts/extraction/extract-joblight.py {implementation} "
+                  f"--queries {query} --input-layout {layout} --if-missing")
+    parser.error(message)
   extra = [path.resolve() for path in args.protect]
   if args.check_sandbox:
     results = ROOT / "results"
@@ -559,7 +621,10 @@ def main():
     except (OSError, ValueError, subprocess.SubprocessError) as error:
       parser.error(str(error))
 
-  key = next((value.strip() for value in keys if value.strip()), "")
+  key_name = "FOUNDRY_API_KEY" if args.provider == "azure" else "CODEX_API_KEY"
+  key = keys[key_name]
+  if args.provider == "openai" and not key:
+    key = keys["OPENAI_API_KEY"]
   mode = "codex"
   if args.prepare_only:
     mode = "prepare-only"
@@ -590,11 +655,13 @@ def main():
   metrics = dict.fromkeys(USAGE_FIELDS, 0)
   metrics.update(usage_events=0, thread_id=None)
   report = {
-    "implementation": implementation, "query": query, "model": MODEL,
+    "implementation": implementation, "query": query, "model": args.model, "provider": args.provider,
+    "pricing_usd_per_million": rates,
     "reasoning_effort": EFFORT, "mode": mode, "contract_verified": False,
     "started_at_utc": started_at.isoformat(), "proof_existed_at_start": existed,
     "theorem": None, "extraction_verified": False, "proof_verified": False, "codex_exit_code": None,
-    "extraction_seconds": None,
+    "counterexample_verified": False,
+    "extraction_mode": "stored-lean-audit", "extraction_seconds": None,
     "agent_seconds": None,
     "input_layout": layout,
     "lean_mcp": lean_mcp is not None,
@@ -605,13 +672,6 @@ def main():
   try:
     workspace = None
     env = lean_timing.timed_environment(env, directory / "launcher-bin", "launcher", timing_log)
-    if install_missing:
-      print(f"Extracting missing {generated.relative_to(ROOT)}", flush=True)
-      command = [
-        sys.executable, str(ROOT / "scripts/extraction/extract-joblight.py"), implementation,
-        "--queries", str(query), "--input-layout", layout, "--if-missing",
-      ]
-      subprocess.run(command, cwd=ROOT, env=env, check=True)
     source = generated.read_text()
     namespace, entry = extracted_entry(source, implementation, query, layout)
     if PLACEHOLDER.search(source):
@@ -619,9 +679,7 @@ def main():
     protected = protected_files(target)
     protected.extend(path.resolve() for path in args.protect)
     initial_branch = publication.branch(ROOT, env) if publish else None
-    report["extraction_axioms"] = require_fresh_extraction(
-      implementation, query, layout, directory, env, report
-    )
+    report["extraction_axioms"] = audit_stored_extraction(lean_module, entry, directory, env)
     if generated.read_text() != source:
       raise RuntimeError("stored extraction changed during preflight")
     report["extraction_verified"] = True
@@ -647,18 +705,21 @@ def main():
         raise RuntimeError(f"sandbox preflight failed; Codex was not started. See {sandbox_log}")
       if not key:
         if not sys.stdin.isatty():
-          raise RuntimeError("set CODEX_API_KEY or run from a terminal to enter your key")
-        key = getpass.getpass("OpenAI API key for this run: ").strip()
+          raise RuntimeError(f"set {key_name} or run from a terminal to enter your key")
+        provider_name = "Azure AI Foundry" if args.provider == "azure" else "OpenAI"
+        key = getpass.getpass(f"{provider_name} API key for this run: ").strip()
         if not key:
           raise RuntimeError("an API key is required")
       permissions = PROOF_PERMISSIONS
+      options = provider_options(args.provider, (args.foundry_url or DEFAULT_FOUNDRY_URL).rstrip("/"))
       mcp_options = lean_mcp_options(lean_mcp, permissions, scratch) if lean_mcp else []
       report["codex_started"] = True
       prompt = proof_prompt(entry, query, implementation, layout, solution, proof, scratch, lean_module, contract)
       agent_started = time.monotonic()
       try:
         report["codex_exit_code"] = run_codex(
-          prompt, key, agent_env, directory, metrics, permissions, mcp_options, workspace
+          prompt, key, key_name, agent_env, directory, metrics, permissions, options, mcp_options, workspace,
+          args.usage_log, args.model
         )
       finally:
         report["agent_seconds"] = time.monotonic() - agent_started
@@ -674,10 +735,17 @@ def main():
     else:
       raise RuntimeError(f"missing proof {proof.relative_to(ROOT)}")
     audit_contract = f"import {lean_module}.Contract"
-    report["axioms"] = verify(lean_module, audit_contract, solution, entry, directory, env, workspace)
+    counterexample = counterexample_name(solution, query)
+    report["axioms"] = verify(lean_module, audit_contract, solution, entry, directory, env, workspace,
+                              counterexample=counterexample)
+    if counterexample in report["axioms"]:
+      report["counterexample_verified"] = True
+      report["counterexample_theorem"] = counterexample
+      print(f"Lean verified counterexample: {counterexample}", flush=True)
+      return exit_code
     report["proof_verified"] = True
     if report["codex_exit_code"] not in (None, 0):
-      report["error"] = "Codex exited unsuccessfully"
+      report["error"] = metrics.get("agent_error", "Codex exited unsuccessfully")
     elif mode == "codex" and not metrics["usage_events"]:
       report["error"] = "Codex did not report token usage"
     else:
@@ -715,6 +783,8 @@ def main():
     exit_code = 130
   except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
     report["error"] = str(error)
+    if report["codex_exit_code"] and (agent_error := metrics.get("agent_error")):
+      report["error"] = f"Codex: {agent_error}\n{error}"
   finally:
     for name in ("agent", "audit"):
       shutil.rmtree(directory / name, ignore_errors=True)
