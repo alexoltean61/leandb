@@ -6,7 +6,7 @@ We use the [JOBlight](https://github.com/andreaskipf/learnedcardinalities) bench
 
 ## News
 
-[30-12-2026] Check out our [blog post](https://utndatasystems.github.io/blog/2026/leandb/)!
+- [30-12-2026] Check out our [blog post](https://utndatasystems.github.io/blog/2026/leandb/)!
 
 ## Setup
 
