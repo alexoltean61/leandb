@@ -1,6 +1,8 @@
 .venv
+/.vscode/
 target/
 __pycache__/
+*.llbc
 /data/
 /e2e/target/
 /results/

@@ -72,10 +72,10 @@ times.
 The DuckDB workload chart has controls above the bars for sorting by execution
 time or output tuples, in either direction.
 
-[plot.ipynb](plot.ipynb) renders the Q30, Q46, and Q61 paper figure from saved
-benchmark reports and the proof summaries beside the Lean modules. It uses
-the median of three executions per query and engine. To refresh the reports,
-run these commands from the repository root.
+[plot.ipynb](plot.ipynb) displays the paper's Q30, Q46, and Q61 comparison table
+in its cell output. It reads saved benchmark reports and the proof summaries
+beside the Lean modules. Speedup uses the median of three executions per query
+and engine. To refresh the reports, run these commands from the repository root.
 
 ```sh
 cargo run --release --manifest-path e2e/Cargo.toml -- --implementation optimized \
@@ -83,9 +83,6 @@ cargo run --release --manifest-path e2e/Cargo.toml -- --implementation optimized
 python3 e2e/benchmark_duckdb.py --queries 30,46,61 --runs 3 \
   --results-dir results/e2e-comparisons/q30-q46-q61
 ```
-
-The figure uses Matplotlib with PGF/LaTeX and Palatino and exports a
-[PDF](plots/q30-q46-q61-runtime-and-proof.pdf). The inline preview uses `pdftoppm`.
 
 Validate a completed report independently with the SQL row-count oracle:
 
