@@ -18,7 +18,11 @@ function element(tag, text, className) {
 }
 
 async function call(path, payload) {
-  const init = payload ? {
+  const init = payload instanceof Blob ? {
+    method: "POST",
+    headers: { "Content-Type": "text/plain; charset=utf-8" },
+    body: payload,
+  } : payload ? {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -49,7 +53,6 @@ function formatSql(query) {
 }
 
 function renderSql(query) {
-  byId("sql-meta").textContent = query.benchmark === "tpch" ? `TPC-H SF ${state.tpchScale}` : "IMDb";
   const keywords = /('(?:[^']|'')*'|\b\d+(?:\.\d+)?\b|\b(?:select|from|where|and|or|as|with|count|sum|avg|min|max|cast|case|when|then|else|end|order|group|limit|by|having|desc|asc|join|on|exists|not|in|between|is|null|date|interval|like|distinct)\b)/gi;
   const lines = formatSql(query).split("\n").map((text) => {
     const line = element("span", undefined, "line");
@@ -66,9 +69,9 @@ function renderChart(session) {
   const best = session?.leaderboard[0];
   const rows = [
     ["DuckDB", session?.baseline, "duck"],
-    ["Rust previous", session?.previous, "previous"],
-    ["Rust current", session?.current, "current"],
-    ["Best shared", best?.milliseconds, "best"],
+    ["Rust (before)", session?.previous, "previous"],
+    ["Rust (after)", session?.current, "current"],
+    ["Best overall", best?.milliseconds, "best"],
   ];
   const max = Math.max(0, ...rows.map(([, value]) => value ?? 0));
   const chart = byId("chart");
@@ -84,7 +87,7 @@ function renderChart(session) {
     const label = element("span", name, "bar-label");
     if (kind === "duck") {
       const icon = element("img");
-      icon.src = "/duckdb-icon.png";
+      icon.src = "/icons/duckdb-icon.png";
       icon.alt = "";
       icon.width = icon.height = 16;
       label.prepend(icon);
@@ -95,8 +98,8 @@ function renderChart(session) {
   const previous = session?.previous;
   const current = session?.current;
   const comparison = previous && current
-    ? (previous >= current ? `${(previous / current).toFixed(2)}× faster than previous`
-      : `${(current / previous).toFixed(2)}× slower than previous`)
+    ? (previous >= current ? `${(previous / current).toFixed(2)}× faster than before`
+      : `${(current / previous).toFixed(2)}× slower than before`)
     : "";
   byId("comparison").textContent = comparison;
   byId("comparison").hidden = !comparison;
@@ -150,9 +153,14 @@ function renderVerification(session, blocked) {
   byId("aeneas-tab-check").hidden = extraction !== "passed";
   byId("duckdb-tab-check").hidden = comparing || result !== "matched";
   byId("proof-tab-check").hidden = proof !== "verified";
+  byId("proof-tab").classList.toggle("has-counterexample", proof === "counterexample");
   status("proof-status", proof === "verified" ? "✅ Verified" : proof === "running" ? "Running"
-    : proof === "failed" ? "Failed" : "Unproved", proof === "running" ? "running"
-    : proof === "verified" ? "good" : proof === "failed" ? "bad" : "");
+    : proof === "counterexample" ? "Counterexample" : proof === "failed" ? "Failed" : "Unproved",
+  proof === "running" ? "running" : proof === "verified" ? "good" :
+    proof === "failed" || proof === "counterexample" ? "bad" : "");
+  const imported = Boolean(session?.rustImported);
+  byId("choose-rust").hidden = imported;
+  byId("choose-rust").disabled = blocked || imported;
   byId("extract").disabled = blocked || session?.current == null;
   byId("extract").hidden = extraction === "passed" && !checking;
   byId("extract").textContent = checking ? "Checking extraction…" : "Check extraction";
@@ -179,7 +187,7 @@ function proofChevron() {
 
 function proofFileRow(name, label = name) {
   const item = element("li");
-  const button = element("button", label, "quiet");
+  const button = element("button", label, name === "Counterexample.lean" ? "quiet counterexample-file" : "quiet");
   button.type = "button";
   button.setAttribute("aria-haspopup", "dialog");
   button.append(proofChevron());
@@ -193,19 +201,21 @@ function proofFileRow(name, label = name) {
   return item;
 }
 
+function renderSingleFile(id, name = "") {
+  const list = byId(id);
+  if (list.dataset.rendered === name) return;
+  list.dataset.rendered = name;
+  list.replaceChildren(...(name ? [proofFileRow(name)] : []));
+}
+
 function renderProofFiles(session) {
   const files = byId("files");
-  const extractionFiles = byId("extraction-files");
   const all = session?.files ?? [];
   const rust = all.find((name) => name.endsWith(".rs"));
   const generated = all.find((name) => name === "Generated.lean");
-  const extractionNames = [rust, generated].filter(Boolean);
-  const extractionSignature = JSON.stringify(extractionNames);
-  if (extractionFiles.dataset.rendered !== extractionSignature) {
-    extractionFiles.dataset.rendered = extractionSignature;
-    extractionFiles.replaceChildren(...extractionNames.map((name) => proofFileRow(name)));
-  }
-  const names = all.filter((name) => !extractionNames.includes(name));
+  renderSingleFile("rust-files", rust);
+  renderSingleFile("extraction-files", generated);
+  const names = all.filter((name) => name !== rust && name !== generated);
   const auxPrefix = "Auxs/";
   const helpers = names.filter((name) => name.startsWith(auxPrefix));
   const showAuxs = session?.benchmark === "joblight" && (Boolean(session.proofPrepared) || helpers.length > 0);
@@ -262,8 +272,16 @@ function renderBudget(budget) {
   label.hidden = false;
   label.classList.toggle("exhausted", budget.exhausted);
   label.textContent = `${budgetFormat.format(budget.remaining)}$/${budgetFormat.format(budget.limit)}$ left`;
-  label.title = `${budgetFormat.format(budget.spent)}$ estimated model spend across demo sessions`;
-  byId("composer-model").textContent = `${budget.model} · Medium`;
+  label.title = `${budgetFormat.format(budget.spent)}$ estimated model spend in this session`;
+}
+
+function renderEffortOptions(efforts) {
+  const select = byId("chat-effort");
+  const signature = JSON.stringify(efforts);
+  if (select.dataset.rendered === signature) return;
+  select.dataset.rendered = signature;
+  select.replaceChildren(...efforts.map((level, index) => new Option(
+    `${"•".repeat(index + 1)} ${level}`, level)));
 }
 
 function render() {
@@ -271,8 +289,14 @@ function render() {
   if (session?.budget) state.budget = session.budget;
   renderBudget(state.budget);
   const blocked = state.loading || state.pendingAction || !session || Boolean(session.busy);
+  if (session?.efforts) renderEffortOptions(session.efforts);
+  for (const setting of ["model", "effort"]) {
+    const select = byId(`chat-${setting}`);
+    if (session?.[setting] && select.value !== session[setting]) select.value = session[setting];
+    select.disabled = blocked || select.options.length < 2;
+  }
   byId("send").disabled = blocked || Boolean(state.budget?.exhausted) || !byId("prompt").value.trim();
-  byId("send").hidden = session?.busy === "optimize" || session?.busy === "repair";
+  byId("send").hidden = ["optimize", "repair", "import-rust"].includes(session?.busy);
   byId("stop").hidden = !byId("send").hidden;
   byId("stop").disabled = state.pendingAction || !session?.canStop;
   byId("new-session").disabled = state.loading;
@@ -397,7 +421,9 @@ async function action(name, prompt = "") {
   render();
   showError();
   try {
-    const received = await call(`/api/sessions/${id}/actions`, { action: name, prompt });
+    const url = `/api/sessions/${id}`;
+    const received = name === "import-rust" ? await call(`${url}/rust`, prompt)
+      : await call(`${url}/actions`, { action: name, prompt });
     if (id === state.session?.id) state.session = received;
     return id === state.session?.id;
   } catch (error) {
@@ -412,6 +438,16 @@ async function action(name, prompt = "") {
       render();
     }
   }
+}
+
+function importRust(files) {
+  if (byId("choose-rust").disabled) return;
+  const file = files[0];
+  if (files.length !== 1 || !/\.rs$/i.test(file.name) || !file.size || file.size > 256 * 1024) {
+    showError("Choose one nonempty .rs file of at most 256 KiB.");
+    return;
+  }
+  action("import-rust", file);
 }
 
 async function poll() {
@@ -441,7 +477,31 @@ benchmark.addEventListener("change", () => {
 });
 querySelect.addEventListener("change", () => selectQuery());
 byId("new-session").addEventListener("click", () => selectQuery(true));
+for (const setting of ["model", "effort"]) {
+  byId(`chat-${setting}`).addEventListener("change", (event) => action(`set-${setting}`, event.target.value));
+}
 byId("stop").addEventListener("click", () => action("stop"));
+const rustUpload = byId("rust-upload");
+const rustImport = byId("rust-import");
+byId("choose-rust").addEventListener("click", () => rustUpload.click());
+rustUpload.addEventListener("change", () => {
+  if (rustUpload.files.length) importRust(rustUpload.files);
+  rustUpload.value = "";
+});
+rustImport.addEventListener("dragover", (event) => {
+  event.preventDefault();
+  const ready = !byId("choose-rust").disabled;
+  event.dataTransfer.dropEffect = ready ? "copy" : "none";
+  rustImport.classList.toggle("dragging", ready);
+});
+rustImport.addEventListener("dragleave", (event) => {
+  if (!rustImport.contains(event.relatedTarget)) rustImport.classList.remove("dragging");
+});
+rustImport.addEventListener("drop", (event) => {
+  event.preventDefault();
+  rustImport.classList.remove("dragging");
+  importRust(event.dataTransfer.files);
+});
 for (const tab of byId("verification-tabs").querySelectorAll('[role="tab"]')) {
   tab.addEventListener("click", () => selectVerificationTab(tab));
   tab.addEventListener("keydown", (event) => {
@@ -488,27 +548,17 @@ byId("view-diff").addEventListener("click", () => {
   paintArtifact("Rust revision diff", state.session.diff, {diff: true});
 });
 dialog.addEventListener("close", () => { state.openFile = null; });
-byId("copy-sql").addEventListener("click", async () => {
-  try {
-    const query = currentQuery();
-    if (!query) return;
-    await navigator.clipboard.writeText(formatSql(query));
-    const button = byId("copy-sql");
-    button.textContent = "✓";
-    button.setAttribute("aria-label", "SQL copied");
-    setTimeout(() => {
-      button.textContent = "📋";
-      button.setAttribute("aria-label", "Copy SQL");
-    }, 1000);
-  } catch (error) { showError(error.message); }
-});
 
 (async function init() {
   try {
-    const { queries, tpchScale, budget } = await call("/api/catalog");
+    const { queries, budget, model = budget?.model, effort = "medium",
+      models = model ? [model] : [], efforts = [effort] } = await call("/api/catalog");
     state.catalog = queries;
-    state.tpchScale = tpchScale;
     state.budget = budget;
+    byId("chat-model").replaceChildren(...models.map((name) => new Option(name, name)));
+    renderEffortOptions(efforts);
+    byId("chat-model").value = model;
+    byId("chat-effort").value = effort;
     renderBudget(budget);
     participant.value = localStorage.getItem("demo.participant") || "";
     const [selected, number] = JSON.parse(localStorage.getItem("demo.selection") || '["joblight",46]');

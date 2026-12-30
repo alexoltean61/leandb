@@ -23,15 +23,22 @@ STATIC = DEMO / "static"
 STATIC_ASSETS = {
   "/": "index.html",
   "/app.js": "app.js",
-  "/style.css": "style.css",
-  "/duckdb-icon.png": "duckdb-icon.png",
-  "/dm-sans-regular.woff": "dm-sans-regular.woff",
-  "/dm-sans-bold.woff": "dm-sans-bold.woff",
-  "/DM-Sans-OFL.txt": "DM-Sans-OFL.txt",
+  "/css/style.css": "css/style.css",
+  "/css/branding.css": "css/branding.css",
+  "/icons/unibuc-logo.jpg": "icons/unibuc-logo.jpg",
+  "/icons/utn-logo.png": "icons/utn-logo.png",
+  "/icons/duckdb-icon.png": "icons/duckdb-icon.png",
+  "/fonts/dm-sans-regular.woff": "fonts/dm-sans-regular.woff",
+  "/fonts/dm-sans-bold.woff": "fonts/dm-sans-bold.woff",
+  "/fonts/DM-Sans-OFL.txt": "fonts/DM-Sans-OFL.txt",
 }
 STATE = Path(os.environ.get("DEMO_STATE", DEMO / ".state")).resolve()
 BUDGET = Budget(STATE, engine.SETTINGS)
+MODEL_EFFORTS = {model: engine.supported_efforts(model) for model in BUDGET.models}
+if engine.EFFORT not in MODEL_EFFORTS[engine.MODEL]:
+  raise ValueError("The default model must support the configured default effort.")
 MODEL_ACTIONS = {"optimize", "repair", "prove"}
+RUST_UPLOAD_LIMIT = 256 * 1024
 LOCK = threading.RLock()
 POOL = ThreadPoolExecutor(max_workers=3)
 SESSIONS = {}
@@ -68,6 +75,9 @@ class Session:
   previous: float | None = None
   diff: str = ""
   cancel: threading.Event | None = None
+  rust_imported: bool = False
+  model: str = engine.MODEL
+  effort: str = engine.EFFORT
 
   def message(self, who, text, *, verification=False):
     with self.lock:
@@ -183,19 +193,33 @@ def check_duckdb_result(session, revision):
 
 def process(session, action, prompt, *, repair_context=False):
   cancel = session.cancel
+  model, effort = session.model, session.effort
   previous_diff = session.diff
   previous_pending = session.pending
   verification = repair_context or action in ("extract", "check-result", "prepare-proof", "prove")
 
   def record_usage(usage):
-    BUDGET.record(uuid4().hex, session.id, action, usage)
+    BUDGET.record(uuid4().hex, session.id, action, model, usage)
 
   try:
-    if action in ("baseline", "optimize", "repair"):
+    if action in ("baseline", "optimize", "repair", "import-rust"):
       session.step("Preparing the in-memory data and timing DuckDB…")
       data, columns = benchmark_data(session, cancel)
       engine.check_cancelled(cancel)
     if action == "baseline":
+      return
+    if action == "import-rust":
+      revision = create_revision(session, columns)
+      revision.source.write_text(prompt, encoding="utf-8")
+      revision.time = engine.measure(revision.root, data, revision.root / "logs",
+                                     on_stage=session.step, cancel=cancel)
+      with session.lock:
+        engine.check_cancelled(cancel)
+        activate(session, revision)
+        session.rust_imported = True
+        session.diff = ""
+        session.cancel = None
+        session.message("system", f"Imported {revision.source.name}. Rust median {revision.time:.3f} ms across five runs.")
       return
     if action in ("optimize", "repair"):
       with session.lock:
@@ -208,10 +232,10 @@ def process(session, action, prompt, *, repair_context=False):
       before = old.source.read_text() if old else stub
       diagnostics = old.diagnostics if repair_context and old else ""
       session.step("Waiting for a reply…")
-      BUDGET.check()
+      BUDGET.check(session.id)
       after, reply = engine.model_turn(session.query, columns, before, history, prompt,
                                        diagnostics, result_row=row, cancel=cancel,
-                                       repair_context=repair_context, on_usage=record_usage)
+                                       repair_context=repair_context, model=model, effort=effort, on_usage=record_usage)
       if after is None:
         if action == "repair":
           raise ValueError("Foundry did not return a Rust repair. " + reply)
@@ -229,11 +253,11 @@ def process(session, action, prompt, *, repair_context=False):
         except engine.ExtractionToolError:
           diagnostics = revision.diagnostics
           session.step("The first repair failed extraction. Trying one more revision…")
-          BUDGET.check()
+          BUDGET.check(session.id)
           revised, reply = engine.model_turn(
             session.query, columns, after, history,
             engine.read_prompt("revise-repair"), diagnostics,
-            result_row=row, repair_context=True, on_usage=record_usage, cancel=cancel)
+            result_row=row, repair_context=True, model=model, effort=effort, on_usage=record_usage, cancel=cancel)
           if revised is None or revised in (before, after):
             raise ValueError(f"Foundry did not return a new Rust repair.\n{diagnostics}")
           engine.check_cancelled(cancel)
@@ -283,12 +307,18 @@ def process(session, action, prompt, *, repair_context=False):
       session.message("system", "Spec.lean and Contract.lean are ready to review. Start proof when ready.",
                       verification=True)
     elif action == "prove":
-      BUDGET.check()
+      BUDGET.check(session.id)
       revision.proof = "running"
       session.step("Checking proof inputs before starting Codex…")
-      engine.run_proof_launcher(session.query, revision.proof_workspace,
-                                lambda line: session.step(line[:280]) if line else None, record_usage)
+      counterexample = engine.run_proof_launcher(session.query, revision.proof_workspace,
+                                                  lambda line: session.step(line[:280]) if line else None, record_usage,
+                                                  model=model, effort=effort, rates=BUDGET.rates_for(model))
       with session.lock:
+        if counterexample:
+          revision.proof = "counterexample"
+          session.message("error", f"Lean verified a counterexample to the Q{session.query.number} contract.",
+                          verification=True)
+          return
         publish_verified_timing(session, revision)
         revision.proof = "verified"
         session.message("system", f"Lean verified the Q{session.query.number} refinement proof.", verification=True)
@@ -332,6 +362,18 @@ def submit(session, action, prompt=""):
       return
     if session.busy:
       raise ValueError("Wait for the current action to finish.")
+    if action == "set-model":
+      BUDGET.rates_for(prompt)
+      session.model = prompt
+      efforts = MODEL_EFFORTS[prompt]
+      if session.effort not in efforts:
+        session.effort = engine.EFFORT if engine.EFFORT in efforts else efforts[0]
+      return
+    if action == "set-effort":
+      if prompt not in MODEL_EFFORTS[session.model]:
+        raise ValueError("Choose a supported reasoning effort for this model.")
+      session.effort = prompt
+      return
     revision = session.current
     if action == "apply":
       if session.pending is None:
@@ -358,8 +400,14 @@ def submit(session, action, prompt=""):
     if action == "optimize":
       if not prompt.strip() or len(prompt) > 8000:
         raise ValueError("Enter an optimization request of 1–8,000 characters.")
+    if action == "import-rust":
+      if session.rust_imported:
+        raise ValueError("This query session already has an imported Rust file. Start a new session to import another.")
+      if not prompt.strip() or "\x00" in prompt or len(prompt.encode("utf-8")) > RUST_UPLOAD_LIMIT:
+        raise ValueError("Choose a nonempty UTF-8 Rust file of at most 256 KiB.")
+      session.cancel = threading.Event()
     if action in MODEL_ACTIONS:
-      BUDGET.check()
+      BUDGET.check(session.id)
     repair_context = action == "repair"
     if action in ("optimize", "repair"):
       repair_prompt = engine.read_prompt("repair")
@@ -405,11 +453,15 @@ def preview_files(session):
       if path.is_file() and path.resolve() == path:
         files[name] = path
     runs = sorted((workspace / "results/proof-runs").glob("**/candidate"))
-    for base in ([target, runs[-1]] if runs else [target]):
+    latest = runs[-1] if runs else None
+    for base in ([target, latest] if latest else [target]):
       paths = [base / "Correctness.lean", *(base / "Auxs").rglob("*.lean")]
       for path in paths:
         if path.is_file() and path.resolve() == path:
-          files[path.relative_to(base).as_posix()] = path
+          name = path.relative_to(base).as_posix()
+          if name == "Correctness.lean" and base == latest and revision.proof == "counterexample":
+            name = "Counterexample.lean"
+          files[name] = path
   return files
 
 
@@ -427,10 +479,12 @@ def snapshot(session):
         pass
     return {
       "id": session.id, "name": session.name, "benchmark": session.query.benchmark,
-      "budget": BUDGET.snapshot(),
+      "budget": BUDGET.snapshot(session.id),
+      "model": session.model, "effort": session.effort, "efforts": MODEL_EFFORTS[session.model],
       "query": session.query.number, "sql": session.query.sql,
       "baseline": session.baseline, "previous": session.previous,
       "current": revision.time if revision else None,
+      "rustImported": session.rust_imported,
       "leaderboard": leaderboard(session), "messages": session.messages[:],
       "busy": session.busy, "stage": session.stage, "diff": session.diff,
       "canStop": session.cancel is not None and not session.cancel.is_set(),
@@ -481,7 +535,9 @@ class Handler(BaseHTTPRequestHandler):
       if method == "GET" and url.path == "/api/catalog":
         queries = [dict(benchmark=q.benchmark, number=q.number, sql=q.sql)
                    for q in catalog().values()]
-        self.respond({"queries": queries, "tpchScale": TPCH_SCALE, "budget": BUDGET.snapshot()})
+        self.respond({"queries": queries, "tpchScale": TPCH_SCALE, "budget": BUDGET.snapshot(),
+                      "models": BUDGET.models, "efforts": MODEL_EFFORTS[engine.MODEL],
+                      "model": engine.MODEL, "effort": engine.EFFORT})
         return
       if method == "GET" and url.path in STATIC_ASSETS:
         file = STATIC / STATIC_ASSETS[url.path]
@@ -491,13 +547,19 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(file.read_bytes(), kind=kind)
         return
       payload = {}
+      rust_upload = method == "POST" and len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "rust"
       if method == "POST":
         size = int(self.headers.get("Content-Length", "0"))
-        if self.headers.get_content_type() != "application/json" or not 1 <= size <= 32000:
-          raise ValueError("Send a JSON request of at most 32 KB.")
-        payload = json.loads(self.rfile.read(size))
-        if not isinstance(payload, dict):
-          raise ValueError("Send a JSON object.")
+        if rust_upload:
+          if self.headers.get_content_type() != "text/plain" or not 1 <= size <= RUST_UPLOAD_LIMIT:
+            raise ValueError("Choose a UTF-8 Rust file of at most 256 KiB.")
+          rust_source = self.rfile.read(size).decode("utf-8")
+        else:
+          if self.headers.get_content_type() != "application/json" or not 1 <= size <= 32000:
+            raise ValueError("Send a JSON request of at most 32 KB.")
+          payload = json.loads(self.rfile.read(size))
+          if not isinstance(payload, dict):
+            raise ValueError("Send a JSON object.")
       if method == "POST" and parts == ["api", "sessions"]:
         session = create_session(str(payload["benchmark"]), int(payload["query"]),
                                  str(payload.get("name", "")))
@@ -523,9 +585,14 @@ class Handler(BaseHTTPRequestHandler):
           self.respond({"name": name, "text": contents[:300000].decode(errors="replace"),
                         "truncated": len(contents) > 300000})
           return
+        if rust_upload:
+          submit(session, "import-rust", rust_source)
+          self.respond(snapshot(session), 202)
+          return
         if method == "POST" and parts[3:] == ["actions"]:
           action = payload.get("action")
-          if action not in ("baseline", "optimize", "extract", "repair", "apply", "check-result", "prepare-proof", "prove", "stop"):
+          if action not in ("baseline", "optimize", "extract", "repair", "apply", "check-result", "prepare-proof",
+                            "prove", "stop", "set-model", "set-effort"):
             raise ValueError("Unknown action.")
           submit(session, action, str(payload.get("prompt", "")))
           self.respond(snapshot(session), 202)

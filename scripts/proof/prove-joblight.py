@@ -283,11 +283,11 @@ def provider_options(provider, foundry_url):
 
 
 def run_codex(prompt, key, key_name, env, directory, metrics, permissions, options, mcp_options, workspace,
-              usage_log=None, model=MODEL):
+              usage_log=None, model=MODEL, effort=EFFORT):
   command = [
     *workspace.command(), "codex", "exec", "--skip-git-repo-check", "--json", "--ephemeral", "--ignore-user-config",
     "--model", model, *permissions, *options, *mcp_options,
-    "--effort", EFFORT,
+    "--effort", effort,
     "-c", 'shell_environment_policy.filters={CODEX_API_KEY="exclude", OPENAI_API_KEY="exclude", FOUNDRY_API_KEY="exclude"}',
     "-c", f'shell_environment_policy.set.PATH={json.dumps(env["PATH"])}',
     "--cd", str(ROOT), "-",
@@ -485,9 +485,10 @@ def verify(lean_module, contract, solution, entry, directory, env, workspace=Non
         raise
       audit.write_text(
         f"import {lean_module}.Correctness\n{contract}\n"
+        f"open scoped {solution.rsplit('.', 1)[0]}\n"
         "private theorem checkedRefutation :\n"
         f"    ¬ ∃ solution : {namespace}.ExpectedSolution,\n"
-        f"      solution.hyp = {namespace}.expectedHyp :=\n"
+        f"      solution.1 = {namespace}.expectedHyp :=\n"
         f"  {counterexample}\n"
         f"#print axioms {entry}\n#print axioms {counterexample}\n"
       )
@@ -546,6 +547,8 @@ def main():
   parser.add_argument("--implementation", required=True, choices=METHODS)
   parser.add_argument("--query", type=int, default=1)
   parser.add_argument("--model", default=MODEL, help="model to run for a live proof attempt")
+  parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max", "ultra", "persistent"), default=EFFORT,
+            help="reasoning effort for a live proof attempt")
   parser.add_argument("--pricing-json", help="estimated USD per million tokens as a JSON object")
   parser.add_argument("--provider", choices=("azure", "openai"), help="required for live proof attempts")
   parser.add_argument("--foundry-url", help="override the Azure AI Foundry endpoint")
@@ -657,7 +660,7 @@ def main():
   report = {
     "implementation": implementation, "query": query, "model": args.model, "provider": args.provider,
     "pricing_usd_per_million": rates,
-    "reasoning_effort": EFFORT, "mode": mode, "contract_verified": False,
+    "reasoning_effort": args.effort, "mode": mode, "contract_verified": False,
     "started_at_utc": started_at.isoformat(), "proof_existed_at_start": existed,
     "theorem": None, "extraction_verified": False, "proof_verified": False, "codex_exit_code": None,
     "counterexample_verified": False,
@@ -719,7 +722,7 @@ def main():
       try:
         report["codex_exit_code"] = run_codex(
           prompt, key, key_name, agent_env, directory, metrics, permissions, options, mcp_options, workspace,
-          args.usage_log, args.model
+          args.usage_log, args.model, args.effort
         )
       finally:
         report["agent_seconds"] = time.monotonic() - agent_started

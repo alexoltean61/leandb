@@ -3,18 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LeanDB</title>
-  <link rel="stylesheet" href="/style.css">
+  <title>LeanDB: Verifying Synthesized Query Engines With Lean</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/branding.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
   <header class="top">
     <div class="identity">
-      <span class="mark" aria-hidden="true">❐</span>
-      <strong>LeanDB</strong>
+      <div class="identity-title">
+        <span class="mark" aria-hidden="true">❐</span>
+        <strong>LeanDB: Verifying Synthesized Query Engines With Lean</strong>
+      </div>
+      <div class="university-logos">
+        <img class="unibuc-logo" src="/icons/unibuc-logo.jpg" alt="University of Bucharest" width="877" height="673">
+        <img src="/icons/utn-logo.png" alt="University of Technology Nuremberg" width="800" height="159">
+      </div>
     </div>
     <div class="participant">
-      <label for="participant">Leaderboard name</label>
+      <label for="participant" class="sr-only">Leaderboard name</label>
       <input id="participant" maxlength="36" placeholder="Guest" autocomplete="nickname">
       <button type="button" id="new-session" class="quiet">New session</button>
     </div>
@@ -31,10 +38,6 @@
             <select id="query"></select>
           </div>
         </div>
-        <div class="sql-toolbar">
-          <span id="sql-meta"></span>
-          <button type="button" id="copy-sql" class="quiet" aria-label="Copy SQL" title="Copy SQL">📋</button>
-        </div>
         <pre class="sql"><code id="sql"></code></pre>
       </section>
 
@@ -49,8 +52,14 @@
 
       <section class="card chat-card" aria-labelledby="chat-title">
         <div class="section-head">
-          <h2 id="chat-title">Rust Implementation</h2>
-          <span id="model-budget" class="muted model-budget" hidden></span>
+          <h2 id="chat-title">Chat</h2>
+          <div class="chat-details">
+            <div class="model-controls">
+              <select id="chat-model" aria-label="Agent model" disabled></select>
+              <select id="chat-effort" aria-label="Reasoning effort" disabled></select>
+            </div>
+            <span id="model-budget" class="muted model-budget" hidden></span>
+          </div>
         </div>
         <div id="stage" class="stage" role="status" hidden></div>
         <div id="messages" class="messages" aria-live="polite"></div>
@@ -59,7 +68,6 @@
           <label for="prompt" class="sr-only">Chat prompt</label>
           <textarea id="prompt" rows="2" maxlength="8000" placeholder="Ask about the query or request a Rust implementation…"></textarea>
           <div class="composer-actions">
-            <span id="composer-model" class="composer-model"></span>
             <button type="submit" id="send" aria-label="Send prompt" title="Send prompt"></button>
             <button type="button" id="stop" aria-label="Stop" title="Stop" hidden></button>
           </div>
@@ -68,7 +76,14 @@
 
       <aside class="side">
         <section class="card" aria-labelledby="verification-title">
-          <div class="section-head"><h2 id="verification-title">Verification</h2></div>
+          <div class="section-head rust-import" id="rust-import">
+            <h2 id="verification-title">Verification</h2>
+            <div class="verification-rust">
+              <ul id="rust-files" class="files" aria-label="Active Rust source"></ul>
+              <input type="file" id="rust-upload" accept=".rs" hidden>
+              <button type="button" class="quiet" id="choose-rust" title="Drop a .rs file here or browse" disabled>Import Rust</button>
+            </div>
+          </div>
           <div class="verification-tabs" id="verification-tabs" role="tablist" aria-labelledby="verification-title">
             <button type="button" id="aeneas-tab" role="tab" aria-controls="aeneas-panel" aria-selected="true">
               <span class="verification-number" aria-hidden="true">1<span id="aeneas-tab-check" class="verification-check" hidden>✅</span></span>
@@ -88,7 +103,7 @@
             <button type="button" class="secondary" id="extract">Check extraction</button>
             <button type="button" class="secondary" id="repair" hidden>Check whether repairable</button>
             <button type="button" class="secondary" id="review-repair" hidden>Check proposed repair</button>
-            <ul id="extraction-files" class="files" aria-label="Rust and extracted Lean files"></ul>
+            <ul id="extraction-files" class="files" aria-label="Extracted Lean files"></ul>
           </div>
           <div class="verification" id="duckdb-panel" role="tabpanel" aria-labelledby="duckdb-tab" tabindex="0" hidden>
             <div class="verify-row"><span id="result-label">Sorted projected rows</span><span class="status" id="result-status">Unchecked</span></div>

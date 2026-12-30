@@ -3,9 +3,23 @@ limit_usd = 10.00
 
 [model]
 name = "gpt-6.2-sol"
+alternatives = ["gpt-6.3-astra"]
+effort = "medium"
 
-# Estimated USD per million tokens. Update these when changing the model or Azure rates.
+[model.supported_efforts]
+"gpt-6.2-sol" = ["low", "medium", "high", "xhigh", "max", "ultra"]
+"gpt-6.3-astra" = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+
+# Default demo estimate in USD per million tokens. Deployments can override
+# these rates under [model_pricing_usd_per_million."deployment-name"].
 [pricing_usd_per_million]
+input = 2.00
+cached_input = 0.10
+cache_write_input = 2.50
+output = 10.00
+
+# Provisional Astra estimate. Replace with the rates for your Azure deployment.
+[model_pricing_usd_per_million."gpt-6.3-astra"]
 input = 2.00
 cached_input = 0.10
 cache_write_input = 2.50

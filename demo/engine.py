@@ -22,6 +22,10 @@ from budget import load_settings, responses_usage
 DEFAULT_ENDPOINT = "https://data-systems-codex.services.ai.azure.com/openai/v1"
 SETTINGS = load_settings(DEMO / "budget.toml")
 MODEL = SETTINGS["model"]["name"]
+EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+EFFORT = SETTINGS["model"].get("effort", "medium")
+if EFFORT not in EFFORTS:
+  raise ValueError(f"Unknown default reasoning effort in demo/budget.toml: {EFFORT}")
 LEAN = ROOT / "lean"
 TOOLS = LEAN / ".lake/packages/aeneas"
 CHARON = Path(os.environ.get("CHARON", TOOLS / "charon/bin/charon")).resolve()
@@ -40,6 +44,13 @@ BUILD_LOCK = threading.Lock()
 RUST_QUEUE_TIMEOUT = 30
 RUST_BUILD_TIMEOUT = 60
 RUST_RUN_TIMEOUT = 30
+
+
+def supported_efforts(model):
+  efforts = SETTINGS["model"].get("supported_efforts", {}).get(model, EFFORTS[:4])
+  if not isinstance(efforts, (list, tuple)) or not efforts or any(level not in EFFORTS for level in efforts):
+    raise ValueError(f"Invalid reasoning efforts for {model} in demo/budget.toml.")
+  return tuple(level for level in EFFORTS if level in efforts)
 
 
 def key():
@@ -128,7 +139,7 @@ def cancellable_foundry_request(body, cancel):
 
 
 def model_turn(query, columns, source, history, request, diagnostics="", *, result_row="",
-               repair_context=False, on_usage=None, cancel=None):
+               repair_context=False, model=MODEL, effort=EFFORT, on_usage=None, cancel=None):
   replacement_header = "Replace the Rust file."
   if query.native:
     abi = read_prompt("joblight").format(query_number=query.number)
@@ -150,8 +161,8 @@ def model_turn(query, columns, source, history, request, diagnostics="", *, resu
       if extractor_source := extractor_source_context(diagnostics):
         context += f"\n\nRead-only extractor source referenced by these diagnostics:\n{extractor_source}"
   context += f"\n\nCurrent request:\n{request}"
-  body = json.dumps({"model": MODEL, "instructions": instructions, "input": context,
-                     "reasoning": {"effort": "medium"},
+  body = json.dumps({"model": model, "instructions": instructions, "input": context,
+                     "reasoning": {"effort": effort},
                      "store": False, "max_output_tokens": 18000}).encode()
   response = foundry_request(body) if cancel is None else cancellable_foundry_request(body, cancel)
   if on_usage:
@@ -460,7 +471,7 @@ def check_proof_inputs(query, workspace, on_line):
       cwd=workspace, env=proof_environment(), timeout=3600, on_line=on_line, limit_memory=False)
 
 
-def run_proof_launcher(query, workspace, on_line, on_usage):
+def run_proof_launcher(query, workspace, on_line, on_usage, *, model, effort, rates):
   env = proof_environment()
   if not shutil.which("codex", path=env["PATH"]):
     raise ValueError("Codex CLI was not found. Install it on the server or add it to PATH.")
@@ -468,9 +479,9 @@ def run_proof_launcher(query, workspace, on_line, on_usage):
   shutil.copyfile(ROOT / "scripts/proof/prove-joblight.py", launcher)
   secret = key()
   env["FOUNDRY_API_KEY"] = secret
-  prices = json.dumps({tier: float(rate) for tier, rate in SETTINGS["pricing_usd_per_million"].items()})
+  prices = json.dumps({tier: float(rate) for tier, rate in rates.items()})
   command = [sys.executable, launcher, "--implementation", "optimized", "--query", str(query.number),
-             "--input-layout", "CompactRow", "--no-publish", "--model", MODEL,
+             "--input-layout", "CompactRow", "--no-publish", "--model", model, "--effort", effort,
              "--pricing-json", prices,
              "--provider", "azure", "--foundry-url", endpoint()]
   results = workspace / "results/proof-runs"
@@ -508,6 +519,8 @@ def run_proof_launcher(query, workspace, on_line, on_usage):
       raise failure
     raise ValueError("The proof launcher did not produce a unique run report.")
   summary = json.loads(next(iter(summaries)).read_text())
+  if summary.get("counterexample_verified"):
+    return summary["counterexample_theorem"]
   if summary.get("error"):
     raise ValueError(summary["error"])
   if failure is not None:

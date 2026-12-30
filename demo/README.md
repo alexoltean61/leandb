@@ -60,7 +60,10 @@ opening a new session.
    benchmark's fixed statement. JOBlight uses the tuple-returning workload
    used by the repository's DuckDB comparison.
 2. Ask the Foundry agent to write the first Rust implementation, then use chat
-   to optimize it. Each successful build runs on preloaded data. The chart
+   to optimize it. To reuse an existing query implementation, drop its `.rs`
+   file into the **Verification** header or select **Import Rust** there. The demo
+   builds and times it for the selected query. Start a new session to import
+   another file. Each successful build runs on preloaded data. The chart
    shows DuckDB, the current and previous Rust revisions, and the best
    verified time on the leaderboard. The leaderboard persists in SQLite.
 3. Select **Check extraction** to run Charon, Aeneas, and the Lean build and
@@ -80,6 +83,8 @@ opening a new session.
    `Generated.lean` before starting Codex with the same Azure AI Foundry endpoint
    and key as demo chat.
    The panel shows the candidate's proof and helper files as they appear.
+   If Lean verifies a refutation, the proof tab shows **Counterexample** and
+   lets you open `Counterexample.lean`.
    A failed proof attempt leaves the timing intact.
 
 Both engines warm up once and report the median of five single-threaded,
@@ -91,9 +96,14 @@ The demo reads its chat and repair prompts from [prompts/](prompts/).
 
 ## Model and budget
 
-Set the model, shared spending limit, and estimated USD rates per million
-tokens in [budget.toml](budget.toml). Restart the demo after editing it.
-Usage and estimated spend persist in `DEMO_STATE/budget.sqlite3`. Rust builds,
+Set the default model and effort, available models, per-session spending limit,
+and estimated USD rates per million tokens in [budget.toml](budget.toml).
+Restart the demo after editing it. Select a model and reasoning effort from the
+Chat header. Your choices apply to chat, repairs, and proof attempts in
+that session. Deployments use the default estimated rates unless they have a
+`model_pricing_usd_per_million` override.
+**New session** starts with the full limit. Usage and estimated spend remain
+recorded in `DEMO_STATE/budget.sqlite3`. Rust builds,
 extraction, and Lean type-checking use no model budget.
 
 The balance above chat updates when Foundry reports a response or Codex reports

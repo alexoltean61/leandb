@@ -1,0 +1,13 @@
+.identity { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 18px; min-width: 0; }
+.identity-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.identity-title strong { font-size: 1.15rem; letter-spacing: -.035em; }
+.mark { flex: none; font-size: 1.5rem; line-height: 1; }
+.university-logos { display: flex; align-items: center; gap: 12px; }
+.university-logos img { display: block; height: 23px; width: auto; }
+.university-logos .unibuc-logo { height: 52px; }
+
+@media (max-width: 540px) {
+  .identity-title { gap: 6px; }
+  .identity-title strong { font-size: .84rem; }
+  .mark { font-size: 1.25rem; }
+}
