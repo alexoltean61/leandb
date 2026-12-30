@@ -4,6 +4,10 @@ This is the official repository of our paper on verifying synthesized Rust imple
 
 We use the [JOBlight](https://github.com/andreaskipf/learnedcardinalities) benchmark on the [IMDb dataset](https://github.com/viktorleis/job).
 
+## News
+
+[30-12-2026] Check out our [blog post](https://utndatasystems.github.io/blog/2026/leandb/)!
+
 ## Setup
 
 Let's setup the required tools (Lean, Aeneas, Charon):
