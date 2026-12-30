@@ -5,16 +5,17 @@
   "reasoning_effort": "medium",
   "mode": "codex",
   "contract_verified": true,
-  "started_at_utc": "2026-12-06T21:50:38.902081+00:00",
-  "proof_existed_at_start": false,
-  "theorem": "JoblightCompactRowQ30_optimized.q30_spec",
+  "started_at_utc": "2026-12-30T13:40:18.158120+00:00",
+  "proof_existed_at_start": true,
+  "theorem": "JoblightCompactRowQ30_optimized.q30_solution",
   "extraction_verified": true,
   "proof_verified": true,
   "codex_exit_code": 0,
   "extraction_seconds": {
-    "charon": 3.272950179874897,
-    "aeneas": 3.7244481965899467
+    "charon": 3.172940567135811,
+    "aeneas": 3.674969330430031
   },
+  "agent_seconds": 1257.279412470758,
   "input_layout": "CompactRow",
   "lean_mcp": false,
   "sandbox_verified": true,
@@ -26,26 +27,60 @@
       "propext"
     ]
   },
+  "candidate": "results/proof-runs/optimized/q30/CompactRow/run-20261230T134018.158120Z/candidate",
   "axioms": {
     "joblight_optimized_compact_q30.optimized.compact.q30.q30_compact": [
       "Classical.choice",
       "Quot.sound",
       "propext"
     ],
-    "JoblightCompactRowQ30_optimized.q30_spec": [
+    "JoblightCompactRowQ30_optimized.q30_solution": [
       "Classical.choice",
       "Quot.sound",
       "propext"
     ]
   },
-  "input_tokens": 7973456,
-  "cached_input_tokens": 7828024,
-  "output_tokens": 22415,
-  "reasoning_output_tokens": 2227,
-  "cache_write_input_tokens": 141186,
+  "retired_helpers": [
+    "Auxs/Answers.lean",
+    "Auxs/DenseCount.lean",
+    "Auxs/DenseInit.lean",
+    "Auxs/DenseNew.lean",
+    "Auxs/DensePacking.lean",
+    "Auxs/DenseRanges.lean",
+    "Auxs/Fol.lean",
+    "Auxs/Groups.lean",
+    "Auxs/HashModel.lean",
+    "Auxs/Index.lean",
+    "Auxs/Model.lean",
+    "Auxs/Probe.lean",
+    "Auxs/Range.lean",
+    "Auxs/Sparse.lean"
+  ],
+  "input_tokens": 22706948,
+  "cached_input_tokens": 22479363,
+  "output_tokens": 82126,
+  "reasoning_output_tokens": 11436,
+  "cache_write_input_tokens": 224062,
   "usage_events": 1,
-  "elapsed_seconds": 409.768,
-  "estimated_cost_usd": 1.3684094,
+  "elapsed_seconds": 1338.63,
+  "lean_timing": {
+    "total_seconds": 560.823,
+    "launcher": {
+      "commands": 5,
+      "elapsed_seconds": 56.035,
+      "build_seconds": 45.937,
+      "check_seconds": 10.098,
+      "lake_other_seconds": 0.0
+    },
+    "agent": {
+      "commands": 97,
+      "elapsed_seconds": 504.788,
+      "build_seconds": 147.899,
+      "check_seconds": 356.889,
+      "lake_other_seconds": 0.0
+    }
+  },
+  "estimated_cost_usd": 3.6363973,
   "cost_basis": "Standard short-context text-token estimate using reported usage",
   "pricing_usd_per_million": {
     "input": 2.0,
@@ -54,7 +89,23 @@
     "output": 10.0
   },
   "pricing_url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
-  "proof_source_sha256": "417f15cb3c6236fed645703a17ff21826b864c71c91d5a137c0154ec4bbb6d9d",
-  "agent_timing_source": "Time from creation of events.jsonl to its last write",
-  "agent_seconds": 375.914
+  "proof_source_sha256": "74651c1e422238a99e10b376c00fa269e09ec3d6cc60a9020b8cc04a26fa9de2",
+  "proof_files": [
+    "Auxs/Counts.lean",
+    "Auxs/Dense.lean",
+    "Auxs/DenseScatter.lean",
+    "Auxs/DenseSize.lean",
+    "Auxs/Emit.lean",
+    "Auxs/Execution.lean",
+    "Auxs/Fallback.lean",
+    "Auxs/Filter.lean",
+    "Auxs/HashLookup.lean",
+    "Auxs/Initialize.lean",
+    "Auxs/KeyIndex.lean",
+    "Auxs/MarkTitles.lean",
+    "Auxs/Offsets.lean",
+    "Auxs/Scatter.lean",
+    "Auxs/Semantics.lean",
+    "Correctness.lean"
+  ]
 }

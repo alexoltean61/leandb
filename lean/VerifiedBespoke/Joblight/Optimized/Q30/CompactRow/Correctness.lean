@@ -1,99 +1,81 @@
 import VerifiedBespoke.Joblight.Optimized.Q30.CompactRow.Contract
-import VerifiedBespoke.Joblight.Optimized.Q30.CompactRow.Auxs.Answers
-import VerifiedBespoke.Joblight.Optimized.Q30.CompactRow.Auxs.DenseNew
-import VerifiedBespoke.Joblight.Optimized.Q30.CompactRow.Auxs.Probe
-import VerifiedBespoke.Joblight.Optimized.Q30.CompactRow.Auxs.Sparse
+import VerifiedBespoke.Joblight.Optimized.Q30.CompactRow.Auxs.Filter
+import VerifiedBespoke.Joblight.Optimized.Q30.CompactRow.Auxs.DenseScatter
+import VerifiedBespoke.Joblight.Optimized.Q30.CompactRow.Auxs.Scatter
 
-open Aeneas Aeneas.Std alloc.vec Result ControlFlow
-open joblight_optimized_compact_q30.schema joblight_optimized_compact_q30.optimized.compact.q30
-open joblight_optimized_compact_q30.optimized.q30 (TitleIndex)
+open Aeneas Aeneas.Std
+open joblight_optimized_compact_q30
+open optimized.compact.q30
+open scoped JoblightCompactRowQ30_optimized
 
 namespace JoblightCompactRowQ30_optimized
 
-set_option maxHeartbeats 2000000
+private theorem no_eligible_titles (db : CompactDb) (h : eligibleTitles db.titles.val = []) :
+    answerRows db = [] := by
+  unfold answerRows
+  apply List.flatMap_eq_nil_iff.mpr
+  intro cast _
+  unfold castAnswers
+  apply List.flatMap_eq_nil_iff.mpr
+  intro t ht
+  have ht' : t ∈ db.titles.val ∧ t.id = cast.1 ∧ t.production_year.val > 1990 := by
+    simpa only [List.mem_filter, decide_eq_true_eq] using ht
+  have hm : (t.id, t.id) ∈ eligibleTitles db.titles.val :=
+    List.mem_map_of_mem (List.mem_filter.mpr ⟨ht'.1, decide_eq_true ht'.2.2⟩)
+  simp [h] at hm
 
-private theorem sparse_probe_spec (idx : TitleIndex) (titles companies : List KeyRow)
-    (hr : SparseTitleIndexRep idx titles companies) (casts : Vec KeyRow)
-    (hcap : (joinedRows titles companies casts.val).length ≤ Usize.max) :
-    q30_compact_loop1 {start := 0#usize, «end» := casts.len} casts idx (Vec.new RowTCiMc)
-      ⦃ out => out.val = joinedRows titles companies casts.val ⦄ := by
-  unfold q30_compact_loop1
-  apply probe_spec casts (castRows titles companies) _
-    (fun iter cast res => do
-      let out ← idx.emit cast.1 cast.2 res
-      ok (cont (iter, out))) _ _ hcap
-  · intro iter res
-    rfl
-  · intro iter cast res hsize
-    apply WP.spec_bind (sparse_emit_spec idx titles companies hr cast.1 cast.2 res hsize)
-    intro out hout
-    exact ⟨out, rfl, hout⟩
+private theorem no_companies (db : CompactDb) (h : db.movie_companies.val = []) :
+    answerRows db = [] := by
+  unfold answerRows
+  apply List.flatMap_eq_nil_iff.mpr
+  intro cast _
+  simp [castAnswers, h]
 
-private theorem joined_rows_empty_titles (companies casts : List KeyRow) :
-    joinedRows [] companies casts = [] := by
-  simp [joinedRows, castRows, titleCount, payloads, repeatedRows]
-
-private theorem joined_rows_empty_companies (titles casts : List KeyRow) :
-    joinedRows titles [] casts = [] := by
-  simp [joinedRows, castRows, payloads, projectedRows, repeatedRows]
-
-private theorem q30_rows_spec (db : CompactDb) (hinput : InputCapacity db)
-    (hanswer : AnswerCapacity db) :
-    q30_compact db ⦃ out =>
-      out.val = joinedRows (qualifiedTitles db.titles.val) db.movie_companies.val
-        db.cast_infos.val ⦄ := by
-  unfold q30_compact
-  apply WP.spec_bind (qualified_titles_spec db.titles)
-  intro titles htitles
-  have hcap : (joinedRows titles.val db.movie_companies.val db.cast_infos.val).length ≤
-      Usize.max := by
-    simpa only [htitles, joined_rows_length, AnswerCapacity] using hanswer
-  rw [← htitles]
-  dsimp only
-  split
-  next hempty =>
-    have hnil : titles.val = [] := List.length_eq_zero_iff.mp (by scalar_tac)
-    simp [WP.spec_ok, hnil, joined_rows_empty_titles]
-  next =>
+/-- Both successful execution paths produce the SQL answer bag. The membership
+equivalence in `mem_answerRows_iff` then gives soundness and completeness. -/
+theorem q30_refines (db : CompactDb) (h : ProofContract.expectedHyp db) :
+    q30_compact db ⦃ res => (↟res : Relation (sorts q30_fol)) = q30_fol.output (↟db) ⦄ := by
+  have dense (titles : alloc.vec.Vec (I32 × I32))
+      (ht : titles.val = eligibleTitles db.titles.val) :
+      DenseTitleIndex.new titles db.movie_companies ⦃ found =>
+        ∀ idx, found = some idx → DenseMatches db idx ⦄ := by
+    apply dense_new_of_ranges db
+    intro hc size _ hb marked hm
+    exact dense_build_spec db hc size (by simpa only [ht] using hb) marked
+      (by simpa only [ht] using hm)
+  have fallback (titles : alloc.vec.Vec (I32 × I32))
+      (ht : titles.val = eligibleTitles db.titles.val) :
+      optimized.q30.TitleIndex.new titles db.movie_companies ⦃ idx => FallbackMatches db idx ⦄ := by
+    apply fallback_new_of_grouped db titles ht
+    intro keys hk ids hids
+    have htlen : titles.val.length ≤ db.titles.val.length := by
+      rw [ht]
+      exact eligibleTitles_length_le _
+    have hfit : keys.keys.val.length < Usize.max := hk.1.trans_lt (htlen.trans_lt h.1.1)
+    exact group_column_of_scatter db.movie_companies keys hk hfit ids hids
+      (fallback_scatter db.movie_companies keys hk ids hids)
+  apply WP.spec_mono (P₀ := fun res => res.val = answerRows db)
+  · unfold q30_compact
+    step with filter_titles as ⟨titles, ht⟩
     split
-    next hempty =>
-      have hnil : db.movie_companies.val = [] := List.length_eq_zero_iff.mp (by scalar_tac)
-      simp [WP.spec_ok, hnil, joined_rows_empty_companies]
-    next =>
-      apply WP.spec_bind (dense_new_spec titles db.movie_companies)
-      intro found hfound
-      cases found with
-      | none =>
-        have htcap : titles.val.length < Usize.max := by
-          rw [htitles]
-          exact (qualifiedTitles_length_le db.titles.val).trans_lt hinput.1
-        apply WP.spec_bind (sparse_new_spec titles db.movie_companies htcap hinput.2.2)
-        intro idx hidx
-        exact sparse_probe_spec idx titles.val db.movie_companies.val hidx db.cast_infos hcap
-      | some idx =>
-        exact dense_execute_spec idx titles.val db.movie_companies.val
-          (hfound idx rfl) db.cast_infos hcap
+    · rename_i hzero
+      have hn : titles.val = [] := List.length_eq_zero_iff.mp (by scalar_tac)
+      simp [no_eligible_titles db (ht.symm.trans hn)]
+    · split
+      · rename_i hzero
+        have hn : db.movie_companies.val = [] := List.length_eq_zero_iff.mp (by scalar_tac)
+        simp [no_companies db hn]
+      · step with dense titles ht as ⟨found, hfound⟩
+        cases found with
+        | none =>
+          step with fallback titles ht as ⟨idx, hi⟩
+          exact fallback_execute db idx hi h.2
+        | some idx =>
+          exact dense_execute db idx (hfound idx rfl) h.2
+  · exact abs_eq_of_answerRows db
 
-/-- Soundness sends each emitted tuple to a satisfying FOL assignment.
-Completeness takes the witnesses of any satisfying assignment to a row the
-implementation emits. Both directions hold in the successfully returned result. -/
-theorem q30_membership (db : CompactDb) (hinput : InputCapacity db)
-    (hanswer : AnswerCapacity db) :
-    q30_compact db ⦃ res => ∀ tuple : DBTuple (sorts q30_fol),
-      tuple ∈ ↟res ↔ tuple ∈ q30_fol.output ↟db ⦄ := by
-  apply WP.spec_mono (q30_rows_spec db hinput hanswer)
-  intro out hout tuple
-  simp only [RecordAbs.relAbs, List.mem_toFinset, List.mem_map, hout]
-  exact joined_rows_membership db tuple
-
-/-- Total correctness of the extracted optimized Q30 compact entry point. -/
-def q30_solution : ProofContract.ExpectedSolution where
-  hyp := ProofContract.expectedHyp
-  refines := by
-    intro db h
-    obtain ⟨hinput, hanswer⟩ := h
-    apply WP.spec_mono (q30_membership db hinput hanswer)
-    intro out hmem
-    exact Finset.ext hmem
+def q30_solution : JoblightCompactRowQ30_optimized.ProofContract.ExpectedSolution where
+  hyp := JoblightCompactRowQ30_optimized.ProofContract.expectedHyp
+  refines := q30_refines
 
 end JoblightCompactRowQ30_optimized
