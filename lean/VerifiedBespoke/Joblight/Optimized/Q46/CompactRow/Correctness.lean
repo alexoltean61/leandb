@@ -1,39 +1,28 @@
 import VerifiedBespoke.Joblight.Optimized.Q46.CompactRow.Contract
-import VerifiedBespoke.Joblight.Optimized.Q46.CompactRow.Auxs.Prepare
+import VerifiedBespoke.Joblight.Optimized.Q46.CompactRow.Auxs.Planner
 
-open Aeneas Aeneas.Std
-open joblight_optimized_compact_q46.optimized
-open joblight_optimized_compact_q46.optimized.compact.q46 (CompactDb q46_compact)
+open Aeneas Aeneas.Std WP joblight_optimized_compact_q46
+open optimized.compact.q46
+open scoped JoblightCompactRowQ46_optimized
 
 namespace JoblightCompactRowQ46_optimized
 
-/-- Soundness sends each emitted tuple to a satisfying FOL assignment.
-Completeness represents every satisfying assignment in the returned vector. -/
-theorem q46_membership (db : CompactDb) (hinput : InputCapacity db)
-    (hanswer : AnswerCapacity db) :
-    q46_compact db ⦃ res => ∀ tuple : DBTuple (sorts q46_fol),
-      tuple ∈ ↟res ↔ tuple ∈ q46_fol.output ↟db ⦄ := by
-  unfold q46_compact q46.query
-  apply WP.spec_bind (prepare_spec db hinput)
-  intro plan hplan
-  obtain ⟨keys, hn, hgroups, hcover, hs⟩ := hplan
-  have hcap : (allRows plan.groups.val (groupData db keys)).length ≤ Usize.max := by
-    rw [hgroups]
-    exact (allRows_length_le_answerCount db keys hn).trans hanswer
-  apply WP.spec_mono (execute_spec plan (groupData db keys) hs hcap)
-  intro res hrows tuple
-  rw [q46_fol_membership]
-  simp only [RecordAbs.relAbs, List.mem_toFinset, List.mem_map, hrows, hgroups,
-    allRows_membership db keys hcover]
+/-- Total refinement uses the planner's exact row membership and the executor's
+checked traversal bound. `abstract_eq_output` establishes both directions of
+FOL output membership. -/
+theorem refines_of_prepare (db : CompactDb) (hcap : AnswerCapacity db)
+    (hprep : prepareCompact db ⦃ plan => Prepared db plan ⦄) :
+    q46_compact db ⦃ out => ↟out = q46_fol.output ↟db ⦄ := by
+  unfold q46_compact optimized.q46.query
+  apply spec_bind hprep
+  intro plan hs
+  obtain ⟨columns, hvalid, hlen, hmem⟩ := hs
+  apply spec_mono (execute_spec plan columns hvalid (Nat.le_trans hlen hcap))
+  intro out hout
+  exact abstract_eq_output db out (fun row => by rw [hout]; exact hmem row)
 
-/-- Total correctness for the extracted optimized compact Q46 entry point. -/
-def q46_solution : ProofContract.ExpectedSolution where
-  hyp := ProofContract.expectedHyp
-  refines := by
-    intro db h
-    obtain ⟨hinput, hanswer⟩ := h
-    apply WP.spec_mono (q46_membership db hinput hanswer)
-    intro res hmem
-    exact Finset.ext hmem
+def q46_solution : JoblightCompactRowQ46_optimized.ProofContract.ExpectedSolution where
+  hyp := JoblightCompactRowQ46_optimized.ProofContract.expectedHyp
+  refines := fun db h => refines_of_prepare db h.2 (prepare_compact_spec db h.1)
 
 end JoblightCompactRowQ46_optimized

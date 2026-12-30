@@ -5,17 +5,17 @@
   "reasoning_effort": "medium",
   "mode": "codex",
   "contract_verified": true,
-  "started_at_utc": "2026-12-08T11:23:02.162050+00:00",
+  "started_at_utc": "2026-12-30T14:45:23.778381+00:00",
   "proof_existed_at_start": false,
-  "theorem": "JoblightCompactRowQ46_optimized.q46_spec",
+  "theorem": "JoblightCompactRowQ46_optimized.q46_solution",
   "extraction_verified": true,
   "proof_verified": true,
   "codex_exit_code": 0,
   "extraction_seconds": {
-    "charon": 3.6242440566420555,
-    "aeneas": 6.131168536841869
+    "charon": 3.6256476640701294,
+    "aeneas": 5.980206869542599
   },
-  "agent_seconds": 882.4097597748041,
+  "agent_seconds": 1893.744294680655,
   "input_layout": "CompactRow",
   "lean_mcp": false,
   "sandbox_verified": true,
@@ -27,26 +27,45 @@
       "propext"
     ]
   },
+  "candidate": "results/proof-runs/optimized/q46/CompactRow/run-20261230T144523.778381Z/candidate",
   "axioms": {
     "joblight_optimized_compact_q46.optimized.compact.q46.q46_compact": [
       "Classical.choice",
       "Quot.sound",
       "propext"
     ],
-    "JoblightCompactRowQ46_optimized.q46_spec": [
+    "JoblightCompactRowQ46_optimized.q46_solution": [
       "Classical.choice",
       "Quot.sound",
       "propext"
     ]
   },
-  "input_tokens": 15122384,
-  "cached_input_tokens": 14896578,
-  "output_tokens": 60083,
-  "reasoning_output_tokens": 5768,
-  "cache_write_input_tokens": 225515,
+  "retired_helpers": [],
+  "input_tokens": 36420604,
+  "cached_input_tokens": 36109618,
+  "output_tokens": 129561,
+  "reasoning_output_tokens": 24679,
+  "cache_write_input_tokens": 305743,
   "usage_events": 1,
-  "elapsed_seconds": 939.392,
-  "estimated_cost_usd": 2.6548573,
+  "elapsed_seconds": 1964.97,
+  "lean_timing": {
+    "total_seconds": 617.771,
+    "launcher": {
+      "commands": 5,
+      "elapsed_seconds": 59.516,
+      "build_seconds": 48.797,
+      "check_seconds": 10.72,
+      "lake_other_seconds": 0.0
+    },
+    "agent": {
+      "commands": 116,
+      "elapsed_seconds": 558.254,
+      "build_seconds": 295.177,
+      "check_seconds": 263.078,
+      "lake_other_seconds": 0.0
+    }
+  },
+  "estimated_cost_usd": 5.6814153,
   "cost_basis": "Standard short-context text-token estimate using reported usage",
   "pricing_usd_per_million": {
     "input": 2.0,
@@ -55,5 +74,25 @@
     "output": 10.0
   },
   "pricing_url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
-  "proof_source_sha256": "f15a35dadb62ec1efe663359f3bf4781526668cbbf80290c4164ba7340be8edb"
+  "proof_source_sha256": "14ce717a2db5ba1130b16182a857a521868af1eae911c6cced3228a6ff8f89fe",
+  "proof_files": [
+    "Auxs/Columns.lean",
+    "Auxs/DenseCast.lean",
+    "Auxs/Execution.lean",
+    "Auxs/GroupSemantics.lean",
+    "Auxs/Grouping.lean",
+    "Auxs/Iteration.lean",
+    "Auxs/Lookup.lean",
+    "Auxs/Matched.lean",
+    "Auxs/Offsets.lean",
+    "Auxs/PlanSemantics.lean",
+    "Auxs/Planner.lean",
+    "Auxs/Query.lean",
+    "Auxs/Scans.lean",
+    "Auxs/Scatter.lean",
+    "Auxs/Seed.lean",
+    "Auxs/SeedColumn.lean",
+    "Auxs/Witnesses.lean",
+    "Correctness.lean"
+  ]
 }
