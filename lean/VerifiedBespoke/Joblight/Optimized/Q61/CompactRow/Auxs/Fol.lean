@@ -1,103 +1,81 @@
-import VerifiedBespoke.Joblight.Optimized.Q61.CompactRow.Spec
+import VerifiedBespoke.Joblight.Optimized.Q61.CompactRow.Contract
 
-open Aeneas Aeneas.Std
-open joblight_optimized_compact_q61.schema joblight_optimized_compact_q61.optimized.compact.q61
+open Aeneas Aeneas.Std joblight_optimized_compact_q61
+open scoped JoblightCompactRowQ61_optimized
 
 namespace JoblightCompactRowQ61_optimized
 
-/-- The five input witnesses for a compact result row. -/
-def JoinWitness (db : CompactDb) (row : RowTMiMiIdxCiMk) : Prop :=
-  row.t_id ∈ db.title_ids.val ∧
-  (∃ mi ∈ db.movie_infos.val,
-    mi.movie_id = row.t_id ∧ mi.id = row.mi_id ∧ mi.info_type_id.val = 3) ∧
-  (∃ mi ∈ db.movie_info_idxs.val,
-    mi.movie_id = row.t_id ∧ mi.id = row.mi_idx_id ∧ mi.info_type_id.val = 100) ∧
-  (row.t_id, row.ci_id) ∈ db.cast_infos.val ∧
-  (row.t_id, row.mk_id) ∈ db.movie_keywords.val
+open optimized.compact.q61 schema
 
-/-- Compact join witnesses and the fixed FOL answers determine the same tuples. -/
-theorem q61_fol_membership (db : CompactDb) (tuple : DBTuple (sorts q61_fol)) :
-    tuple ∈ q61_fol.output ↟db ↔
-      ∃ row : RowTMiMiIdxCiMk, JoinWitness db row ∧ ↟row = tuple := by
-  simp only [Query.output, Set.mem_toFinset, Query.resultSet, Set.mem_setOf_eq,
-    DBTuple.satQuery, Form.sat]
-  simp only [q61_fol, satConj]
-  simp only [Form.sat', Assignment.evalT, Assignment.evalVars]
-  simp only [DBAbs.abs, List.mem_toFinset, List.mem_map]
+/-- A projected row has witnesses in all five compact input relations. -/
+def Matches (db : CompactDb) (r : RowTMiMiIdxCiMk) : Prop :=
+  r.t_id ∈ db.title_ids.val ∧
+    (∃ m ∈ db.movie_infos.val,
+      m.movie_id = r.t_id ∧ m.id = r.mi_id ∧ m.info_type_id = 3#i32) ∧
+    (∃ m ∈ db.movie_info_idxs.val,
+      m.movie_id = r.t_id ∧ m.id = r.mi_idx_id ∧ m.info_type_id = 100#i32) ∧
+    (r.t_id, r.ci_id) ∈ db.cast_infos.val ∧
+    (r.t_id, r.mk_id) ∈ db.movie_keywords.val
+
+private theorem output_iff_facts (db : CompactDb) (tup : DBTuple (sorts q61_fol)) :
+    tup ∈ q61_fol.output ↟db ↔
+      tup.1 ∈ (↟db : Database).fact Rel.title ∧
+      (tup.1, tup.2.1, 3) ∈ (↟db : Database).fact Rel.movie_info ∧
+      (tup.1, tup.2.2.1, 100) ∈ (↟db : Database).fact Rel.movie_info_idx ∧
+      (tup.1, tup.2.2.2.1) ∈ (↟db : Database).fact Rel.cast_info ∧
+      (tup.1, tup.2.2.2.2) ∈ (↟db : Database).fact Rel.movie_keyword := by
+  rw [Query.mem_output_assignment_iff q61_fol ↟db]
+  · simp only [q61_fol]
+    simp only [satConj]
+    simp only [Form.sat', Assignment.evalT, Assignment.evalVars]
+    constructor
+    · rintro ⟨η, hf, rfl⟩
+      exact hf
+    · intro hf
+      let η := @Assignment.fromIm q61_fol.vars tup
+      refine ⟨η, ?_, ?_⟩
+      · simp only [η, q61_fol, Assignment.fromIm, Assignment.eval]
+        simp
+        exact hf
+      · simp [η, q61_fol, Assignment.fromIm, Assignment.eval]
+  · decide
+  · intro η dom h a ha
+    simp only [q61_fol, satConj, Form.sat', Assignment.evalT] at h
+    simp [q61_fol, Form.atoms, Form.and, Form.not] at ha
+    rcases ha with rfl | rfl | rfl | rfl | rfl <;> simp_all [Assignment.evalT]
+
+/-- The FOL output consists exactly of abstractions of the matching compact rows. -/
+theorem mem_output_iff_matches (db : CompactDb) (tup : DBTuple (sorts q61_fol)) :
+    tup ∈ q61_fol.output ↟db ↔
+      ∃ r : RowTMiMiIdxCiMk, Matches db r ∧ ↟r = tup := by
+  rw [output_iff_facts]
+  simp only [DBAbs.abs]
+  have keywordFact (x : Int × Int) :
+      x ∈ (db.movie_keywords.val.map fun row => (row.1.val, row.2.val)).toFinset ↔
+        ∃ row ∈ db.movie_keywords.val, (row.1.val, row.2.val) = x := by
+    rw [List.mem_toFinset, List.mem_map]
+  erw [keywordFact (tup.1, tup.2.2.2.2)]
+  simp only [List.mem_toFinset, List.mem_map, TypeAbs.abs]
   constructor
-  · rintro ⟨η, ⟨⟨t, ht, hte⟩, ⟨mi, hmi, hmie⟩, ⟨idx, hidx, hidxe⟩,
-      ⟨ci, hci, hcie⟩, ⟨mk, hmk, hmke⟩⟩, hout⟩
-    change t.val = _ at hte
-    change (mi.movie_id.val, mi.id.val, mi.info_type_id.val) =
-      (η.eta.eval (s := .integer) "t.id", η.eta.eval (s := .integer) "mi.id", 3) at hmie
-    change (idx.movie_id.val, idx.id.val, idx.info_type_id.val) =
-      (η.eta.eval (s := .integer) "t.id", η.eta.eval (s := .integer) "mi_idx.id", 100) at hidxe
-    change (ci.1.val, ci.2.val) =
-      (η.eta.eval (s := .integer) "t.id", η.eta.eval (s := .integer) "ci.id") at hcie
-    change (mk.1.val, mk.2.val) =
-      (η.eta.eval (s := .integer) "t.id", η.eta.eval (s := .integer) "mk.id") at hmke
-    obtain ⟨hm1, hm23⟩ := Prod.mk.inj hmie
-    obtain ⟨hm2, hm3⟩ := Prod.mk.inj hm23
-    obtain ⟨hi1, hi23⟩ := Prod.mk.inj hidxe
-    obtain ⟨hi2, hi3⟩ := Prod.mk.inj hi23
-    obtain ⟨hc1, hc2⟩ := Prod.mk.inj hcie
-    obtain ⟨hk1, hk2⟩ := Prod.mk.inj hmke
-    have hmiKey : mi.movie_id = t := by scalar_tac
-    have hidxKey : idx.movie_id = t := by scalar_tac
-    have hciKey : ci.1 = t := by scalar_tac
-    have hmkKey : mk.1 = t := by scalar_tac
-    refine ⟨⟨t, mi.id, idx.id, ci.2, mk.2⟩, ⟨ht, ⟨mi, hmi, hmiKey, rfl, hm3⟩,
-      ⟨idx, hidx, hidxKey, rfl, hi3⟩, ?_, ?_⟩, ?_⟩
-    · rw [← hciKey, Prod.eta]
-      exact hci
-    · rw [← hmkKey, Prod.eta]
-      exact hmk
-    · change (t.val, mi.id.val, idx.id.val, ci.2.val, mk.2.val) = tuple
-      rw [hte, hm2, hi2, hc2, hk2]
-      exact hout
-  · rintro ⟨row, ⟨ht, ⟨mi, hmi, hmiKey, hmiId, hmiType⟩,
-      ⟨idx, hidx, hidxKey, hidxId, hidxType⟩, hci, hmk⟩, rfl⟩
-    let η := @Assignment.fromIm
-      [⟨.integer, "t.id"⟩, ⟨.integer, "mi.id"⟩, ⟨.integer, "mi_idx.id"⟩,
-        ⟨.integer, "ci.id"⟩, ⟨.integer, "mk.id"⟩]
-      (row.t_id.val, row.mi_id.val, row.mi_idx_id.val, row.ci_id.val, row.mk_id.val)
-    have hdom : η.domain = q61_fol.form.fv := by
-      rw [Assignment.fromImDom, ← Form.fvListFinset]
-      decide
-    have tFact : (row.t_id.val : DBTuple (sorts Rel.title)) ∈ (↟db : Database).fact .title := by
-      exact List.mem_toFinset.mpr (List.mem_map_of_mem ht)
-    have miFact : (⟨mi.movie_id.val, mi.id.val, mi.info_type_id.val⟩ :
-        DBTuple (sorts Rel.movie_info)) ∈ (↟db : Database).fact .movie_info := by
-      exact List.mem_toFinset.mpr (List.mem_map_of_mem hmi)
-    have idxFact : (⟨idx.movie_id.val, idx.id.val, idx.info_type_id.val⟩ :
-        DBTuple (sorts Rel.movie_info_idx)) ∈ (↟db : Database).fact .movie_info_idx := by
-      exact List.mem_toFinset.mpr (List.mem_map_of_mem hidx)
-    have ciFact : (⟨row.t_id.val, row.ci_id.val⟩ :
-        DBTuple (sorts Rel.cast_info)) ∈ (↟db : Database).fact .cast_info := by
-      exact List.mem_toFinset.mpr (List.mem_map_of_mem hci)
-    have mkFact : (⟨row.t_id.val, row.mk_id.val⟩ :
-        DBTuple (sorts Rel.movie_keyword)) ∈ (↟db : Database).fact .movie_keyword := by
-      exact List.mem_toFinset.mpr (List.mem_map_of_mem hmk)
-    have hadom : ∀ v ∈ q61_fol.form.fv, ⟨v.1, η.eval v.2⟩ ∈ adom q61_fol.form ↟db := by
-      intro v hv
-      apply Finset.mem_union_right
-      have hdT := Database.asSet_subset_domain (R := Rel.title) tFact
-      have hdMi := Database.asSet_subset_domain (R := Rel.movie_info) miFact
-      have hdIdx := Database.asSet_subset_domain (R := Rel.movie_info_idx) idxFact
-      have hdCi := Database.asSet_subset_domain (R := Rel.cast_info) ciFact
-      have hdMk := Database.asSet_subset_domain (R := Rel.movie_keyword) mkFact
-      simp [q61_fol] at hv
-      fin_cases hv <;> simp [η, Assignment.fromIm, Assignment.eval]
-      · exact hdMi (by simp [DBTuple.asSet, hmiId])
-      · exact hdIdx (by simp [DBTuple.asSet, hidxId])
-      · exact hdCi (by simp [DBTuple.asSet])
-      · apply hdT
-        exact Finset.mem_singleton_self _
-      · exact hdMk (by simp [DBTuple.asSet])
-    refine ⟨⟨η, hdom, hadom⟩, ⟨⟨row.t_id, ht, ?_⟩, ⟨mi, hmi, ?_⟩,
-      ⟨idx, hidx, ?_⟩, ⟨(row.t_id, row.ci_id), hci, ?_⟩,
-      ⟨(row.t_id, row.mk_id), hmk, ?_⟩⟩, ?_⟩ <;>
-      simp [η, Assignment.eval, Assignment.fromIm, TypeAbs.abs, RecordAbs.abs,
-        hmiKey, hmiId, hmiType, hidxKey, hidxId, hidxType] <;> rfl
+  · rintro ⟨⟨t, ht, et⟩, ⟨mi, hmi, emi⟩, ⟨mix, hmix, emix⟩,
+      ⟨⟨ck, ci⟩, hci, eci⟩, ⟨⟨mkKey, mk⟩, hmk, emk⟩⟩
+    simp only [Prod.mk.injEq] at emi emix eci emk
+    have hkey1 : mi.movie_id = t := by scalar_tac
+    have hkey2 : mix.movie_id = t := by scalar_tac
+    have hkey3 : ck = t := by scalar_tac
+    have hkey4 : mkKey = t := by scalar_tac
+    refine ⟨⟨t, mi.id, mix.id, ci, mk⟩, ⟨ht, ⟨mi, hmi, hkey1, rfl, ?_⟩,
+      ⟨mix, hmix, hkey2, rfl, ?_⟩, hkey3 ▸ hci, hkey4 ▸ hmk⟩, ?_⟩
+    · scalar_tac
+    · scalar_tac
+    · change (t.val, mi.id.val, mix.id.val, ci.val, mk.val) = tup
+      rw [et, emi.2.1, emix.2.1, eci.2, emk.2]
+      rfl
+  · rintro ⟨r, ⟨ht, ⟨mi, hmi, hy, hm, h3⟩, ⟨mix, hmix, hx, hmx, h100⟩,
+      hc, hk⟩, rfl⟩
+    refine ⟨⟨_, ht, rfl⟩, ⟨mi, hmi, ?_⟩, ⟨mix, hmix, ?_⟩,
+      ⟨_, hc, rfl⟩, ⟨_, hk, rfl⟩⟩
+    · simp [RecordAbs.abs, TypeAbs.abs, hy, hm, h3]; rfl
+    · simp [RecordAbs.abs, TypeAbs.abs, hx, hmx, h100]; rfl
 
 end JoblightCompactRowQ61_optimized
