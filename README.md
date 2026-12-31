@@ -1,4 +1,4 @@
-# LeanDB: Verifying Synthesized Query Engines With Lean
+# ❐ LeanDB: Verifying Synthesized Query Engines With Lean
 
 This is the official repository of our paper on verifying synthesized Rust implementations of SQL queries. 
 
@@ -6,6 +6,7 @@ We use the [JOBlight](https://github.com/andreaskipf/learnedcardinalities) bench
 
 ## News
 
+- [31-12-2026] We updated our `bwrap` [setup](https://github.com/alexoltean61/leandb/blob/9869e751775f66c7ff3c6f242b0181685f137b28/scripts/proof/manage-proof-workspace.py#L66-L128) so that each proof is developed in isolation, without access to other queries' proofs. Check the updated proof times & costs in the [notebook](https://github.com/alexoltean61/leandb/blob/9869e751775f66c7ff3c6f242b0181685f137b28/e2e/plot.ipynb).
 - [30-12-2026] Check out our [blog post](https://utndatasystems.github.io/blog/2026/leandb/)!
 
 ## Setup
