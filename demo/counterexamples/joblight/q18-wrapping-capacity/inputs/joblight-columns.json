@@ -1,0 +1,1 @@
+{"movie_keyword": [["id", "INTEGER"], ["movie_id", "INTEGER"], ["keyword_id", "INTEGER"]], "title": [["id", "INTEGER"], ["production_year", "INTEGER"]], "cast_info": [["id", "INTEGER"], ["movie_id", "INTEGER"]]}

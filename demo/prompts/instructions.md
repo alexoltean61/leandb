@@ -15,6 +15,14 @@ access, and `push`. Avoid `std::collections::HashMap` and
 `Vec`-backed structure, such as a hash table with bucket heads and row-index
 chains. Use `values.len() == 0` for an empty-vector check.
 
+For an inner hash join, skip index construction and emit no joined rows if any
+required input is empty after filtering. Size the bucket array once from the
+filtered build side, for example one bucket per build row. Use
+`hash % bucket_count` and chain entries by row index. Compare the full join key
+when probing and keep every match for duplicate keys. Avoid wrapping arithmetic
+and power-of-two growth loops when computing capacity. A wrap to zero can trap
+the sizing loop even when all input lengths and the SQL answer fit in `usize`.
+
 Every Rust implementation must be single-threaded. Perform all query work, including result construction, on the calling thread.
 
 For a code change, begin with the exact line `{replacement_header}` followed by one complete Rust source file in a single rust fenced code block and a short user-visible explanation. Indent Rust code with two spaces per level.
