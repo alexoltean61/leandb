@@ -12,3 +12,6 @@ path = "src/joblight/impl/lib.rs"
 [[bin]]
 name = "verified-bespoke"
 path = "src/main.rs"
+
+[profile.release]
+overflow-checks = true
