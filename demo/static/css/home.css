@@ -1,0 +1,24 @@
+.paper-home { min-height: 100vh; background: #fff; }
+.home-page { padding-block: clamp(24px, 5vw, 56px); }
+.home-page h1 { font-size: clamp(1.6rem, 4vw, 2.5rem); line-height: 1.15; text-align: center; }
+.paper-figure { max-width: 1100px; margin: 28px auto 0; }
+.diagram-view { overflow-x: auto; }
+.diagram-view:focus-visible { outline: 2px solid #595959; outline-offset: -2px; }
+#paper-diagram { position: relative; min-width: 620px; overflow: hidden; }
+#paper-diagram img { display: block; width: 100%; height: auto; }
+.diagram-step { position: absolute; padding: 0; border: 1px solid #5959594d; border-radius: 4px; background: transparent; }
+.diagram-step[data-snippet="leandb-query-sql"] { inset: 34.44% 88.5% 40.96% 4.3%; }
+.diagram-step[data-snippet="leandb-query-fo"] { inset: 4.92% 66.5% 70.48% 20%; }
+.diagram-step[data-snippet="leandb-query-rust"] { inset: 59.86% 68.5% 6.52% 22%; }
+.diagram-step[data-snippet="leandb-query-lean"] { inset: 59.86% 41.5% 6.52% 47%; }
+.diagram-step[data-snippet="leandb-query-lemma"] { inset: 3.28% 5% 1.6% 67.5%; }
+.diagram-step:hover, .diagram-step:focus-visible { z-index: 1; background: #59595924; outline: 2px solid #595959; outline-offset: -2px; }
+#paper-snippet-content { max-height: 70vh; overflow: auto; }
+#paper-snippet-content p { margin: 14px 18px 0; font-size: .85rem; }
+#paper-snippet-content pre { display: flex; gap: 1ch; max-height: none; padding: 14px 18px; background: #fafafa; }
+#paper-snippet-content code { font: inherit; }
+#paper-snippet-content .snippet-line-numbers { display: block; flex: none; min-width: 3ch; padding-inline: 0 1ch; border-inline-end: 1px solid var(--line); background: none; color: var(--muted); text-align: end; user-select: none; }
+#paper-snippet-content .k { color: #1746b2; font-weight: 700; }
+#paper-snippet-content :is(.nb, .nf, .nn) { color: #653d91; }
+#paper-snippet-content .mi { color: #175e87; }
+#paper-snippet-content :is(.o, .lean-operator) { color: #8b4715; }

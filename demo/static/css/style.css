@@ -27,8 +27,18 @@ button, input, select, textarea { font: inherit; border-radius: 0; }
 button { cursor: pointer; }
 button:disabled { opacity: .48; cursor: default; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #595959; outline-offset: 2px; }
-.top { display: flex; justify-content: space-between; align-items: center; gap: 20px; padding: 12px max(24px, calc((100vw - 1372px) / 2)); background: #fff; border-bottom: 1px solid var(--line); }
-.participant { display: flex; flex: none; align-items: center; gap: 10px; font-size: .8rem; }
+.top { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 20px; padding: 12px max(24px, calc((100vw - 1372px) / 2)); background: #fff; border-bottom: 1px solid var(--line); }
+.page-menu { position: relative; grid-column: 3; grid-row: 1; }
+.page-menu summary { display: grid; place-items: center; width: 38px; height: 36px; border: 1px solid var(--line); border-radius: 4px; color: #333; cursor: pointer; list-style: none; }
+.page-menu summary::-webkit-details-marker { display: none; }
+.menu-icon { width: 16px; height: 2px; background: currentColor; box-shadow: 0 -5px currentColor, 0 5px currentColor; }
+.page-menu summary:hover, .page-menu a:hover { background: var(--surface); }
+.page-menu :is(summary, a):focus-visible { outline: 2px solid #595959; outline-offset: -2px; }
+.page-menu nav { position: absolute; z-index: 3; inset-block-start: 100%; inset-inline-end: 0; display: grid; min-width: 136px; padding: 4px; border: 1px solid var(--line); border-radius: 4px; background: #fff; box-shadow: 0 6px 18px #0002; }
+.page-menu:not([open]) nav { display: none; }
+.page-menu a { padding: 8px 10px; color: #333; font-size: .85rem; font-weight: 700; text-decoration: none; }
+.page-menu a[aria-current="page"] { background: #ededed; }
+.participant { display: flex; grid-column: 2; grid-row: 1; align-items: center; gap: 10px; font-size: .8rem; }
 .participant input { background: #fff; border: 1px solid var(--line); color: inherit; padding: 7px 9px; width: min(150px, 25vw); }
 .participant input::placeholder { color: var(--muted); }
 main { max-width: 1420px; margin: auto; padding: 26px 24px; }
@@ -196,7 +206,9 @@ dialog .lean-source { padding: 14px; tab-size: 2; }
   .top { padding: 10px 14px; }
 }
 @media (max-width: 540px) {
-  .top { flex-direction: column; align-items: flex-start; gap: 8px; }
+  .top { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .page-menu { grid-column: 2; }
+  .participant { grid-column: 1 / -1; grid-row: 2; }
   .side { grid-template-columns: 1fr; }
   .section-head { padding-inline: 11px; }
   .chat-body { flex-direction: column; }

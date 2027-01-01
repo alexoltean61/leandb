@@ -97,10 +97,16 @@ def process(session, action, prompt, *, repair_context=False):
   cancel = session.cancel
   model, effort = session.model, session.effort
   previous_pending = session.pending
+  attempted_repair = None
   verification = repair_context or action in ("extract", "check-result", "prepare-proof", "prove")
 
   def record_usage(usage):
     sessions.BUDGET.record(uuid4().hex, session.id, action, model, usage)
+
+  def proof_progress(line):
+    line = line.strip()[:280]
+    if any(character.isalnum() for character in line):
+      session.step(line)
 
   try:
     if action in ("baseline", "optimize", "repair", "import-rust"):
@@ -130,6 +136,16 @@ def process(session, action, prompt, *, repair_context=False):
         history = "\n".join(f"{m['role']}: {m['text'][:1800]}" for m in messages[-8:])
         if action == "repair":
           session.pending = None
+        verification_status = {
+          name: {
+            "extraction": revision.extraction,
+            "proof_inputs_prepared": revision.proof_prepared,
+            "lean_proof": revision.proof,
+            "duckdb_result": revision.result_check,
+          }
+          for name, revision in (("active_rust", old), ("proposed_repair", session.pending))
+          if revision is not None
+        }
       before = old.source.read_text() if old else rust_scaffold()
       benchmark_metrics = {"duckdb_median_ms": session.baseline, "previous_rust_median_ms": session.previous}
       if old:
@@ -144,7 +160,8 @@ def process(session, action, prompt, *, repair_context=False):
       after, reply = engine.model_turn(session.query, columns, before, history, prompt,
                                        diagnostics, cancel=cancel,
                                        repair_context=repair_context, benchmark_failure=failed_benchmark,
-                                       benchmark_metrics=benchmark_metrics, model=model, effort=effort, on_usage=record_usage)
+                                       benchmark_metrics=benchmark_metrics, verification_status=verification_status,
+                                       model=model, effort=effort, on_usage=record_usage)
       if after is None:
         if action == "repair":
           raise ValueError("Foundry did not return a Rust repair. " + reply)
@@ -157,6 +174,7 @@ def process(session, action, prompt, *, repair_context=False):
       revision = create_revision(session, columns)
       revision.source.write_text(after)
       if action == "repair":
+        attempted_repair = (before, after, revision.source.name)
         try:
           check_extraction(session, revision, cancel=cancel)
         except engine.ExtractionError:
@@ -174,6 +192,7 @@ def process(session, action, prompt, *, repair_context=False):
           after = revised
           revision = create_revision(session, columns)
           revision.source.write_text(after)
+          attempted_repair = (before, after, revision.source.name)
           check_extraction(session, revision, cancel=cancel)
       if old is not None:
         revision.diff = engine.source_diff(before, after, revision.source.name)
@@ -186,6 +205,7 @@ def process(session, action, prompt, *, repair_context=False):
         with session.lock:
           engine.check_cancelled(cancel)
           session.pending = revision
+          session.failed_repair_diff = ""
           session.cancel = None
           session.message("system", f"Proposed repair passed extraction and ran in {revision.time:.3f} ms.",
                           verification=True)
@@ -210,8 +230,7 @@ def process(session, action, prompt, *, repair_context=False):
       with session.lock:
         revision.proof_workspace = workspace
       session.step("Checking the specification and proof contract…")
-      engine.check_proof_inputs(session.query, workspace,
-                                lambda line: session.step(line[:280]) if line else None)
+      engine.check_proof_inputs(session.query, workspace, proof_progress)
       with session.lock:
         revision.proof_prepared = True
       session.message("system", "Spec.lean and Contract.lean are ready to review. Start proof when ready.",
@@ -220,9 +239,9 @@ def process(session, action, prompt, *, repair_context=False):
       sessions.BUDGET.check(session.id)
       revision.proof = "running"
       session.step("Checking proof inputs before starting Codex…")
-      counterexample = engine.run_proof_launcher(session.query, revision.proof_workspace,
-                                                  lambda line: session.step(line[:280]) if line else None, record_usage,
-                                                  model=model, effort=effort, rates=sessions.BUDGET.rates_for(model))
+      counterexample = engine.run_proof_launcher(
+        session.query, revision.proof_workspace, proof_progress, record_usage,
+        model=model, effort=effort, rates=sessions.BUDGET.rates_for(model))
       with session.lock:
         if counterexample:
           revision.proof = "counterexample"
@@ -241,6 +260,8 @@ def process(session, action, prompt, *, repair_context=False):
           session.current.proof = "failed"
         if action == "check-result":
           (session.pending or session.current).result_check = "error"
+        if attempted_repair is not None:
+          session.failed_repair_diff = engine.source_diff(*attempted_repair)
         session.cancel = None
         session.message("error", str(error)[-5000:], verification=verification)
         logging.warning("%s failed for %s (%s)", action, session.id, type(error).__name__)

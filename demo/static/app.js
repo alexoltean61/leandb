@@ -117,13 +117,21 @@ function renderMessages(messages) {
   container.scrollTop = container.scrollHeight;
 }
 
-function renderRustFile(session) {
+function rustChanges(session) {
+  if (session.repairReady) return ["Proposed repair", session.repairDiff];
+  if (session.repairDiff) return ["Failed repair", session.repairDiff];
+  return ["Rust revision", session.diff];
+}
+
+function renderRustFile(session, blocked) {
   const name = session?.files.find((file) => file.endsWith(".rs"));
   byId("chat-files").hidden = !name;
   if (!name) return;
   byId("chat-rust-name").textContent = name;
-  const diff = session.repairReady && session.repairDiff == null ? "" : session.diff;
-  byId("rust-changes").hidden = !diff;
+  const [title, diff] = rustChanges(session);
+  const changes = byId("rust-changes");
+  changes.hidden = !diff;
+  changes.disabled = blocked;
   if (!diff) return;
   let added = 0;
   let removed = 0;
@@ -134,6 +142,8 @@ function renderRustFile(session) {
   }
   byId("lines-added").textContent = `+${added.toLocaleString()}`;
   byId("lines-removed").textContent = `−${removed.toLocaleString()}`;
+  changes.title = `View ${title.toLowerCase()} diff`;
+  changes.setAttribute("aria-label", `${title} diff, ${added} lines added, ${removed} lines removed`);
 }
 
 function status(id, text, kind) {
@@ -185,8 +195,10 @@ function renderVerification(session, blocked) {
   byId("extract").textContent = checking ? "Checking extraction…" : "Check extraction";
   byId("repair").hidden = checking || extraction !== "failed" || Boolean(session?.repairReady);
   byId("repair").disabled = blocked || Boolean(state.budget?.exhausted);
-  byId("review-repair").hidden = !session?.repairReady;
-  byId("review-repair").disabled = blocked;
+  const reviewRepair = byId("review-repair");
+  reviewRepair.hidden = !(session?.repairReady || session?.repairDiff);
+  reviewRepair.disabled = blocked;
+  reviewRepair.textContent = session?.repairReady ? "Check proposed repair" : "View failed repair";
   byId("apply").disabled = blocked || !session?.repairReady;
   byId("prepare-proof").hidden = !available || prepared;
   byId("prepare-proof").disabled = blocked || extraction !== "passed";
@@ -324,7 +336,7 @@ function render() {
   stage.textContent = state.loading ? "Opening query…" : session?.stage ?? "";
   stage.hidden = !stage.textContent;
   renderChart(session);
-  renderRustFile(session);
+  renderRustFile(session, blocked);
   renderMessages(session?.messages ?? []);
   renderVerification(session, blocked);
   renderLeaderboard(session?.leaderboard ?? []);
@@ -559,11 +571,15 @@ byId("chat").addEventListener("submit", async (event) => {
   }
 });
 ["extract", "repair", "check-result", "prepare-proof", "prove"].forEach((id) => byId(id).addEventListener("click", () => action(id)));
-byId("review-repair").addEventListener("click", () => {
+function openRustDiff() {
   const session = state.session;
+  if (!session) return;
+  const [title, diff] = rustChanges(session);
   state.openFile = null;
-  paintArtifact("Proposed repair", session.repairDiff ?? session.diff ?? "", {diff: true, repair: true});
-});
+  paintArtifact(title, diff ?? "", {diff: true, repair: session.repairReady});
+}
+byId("review-repair").addEventListener("click", openRustDiff);
+byId("rust-changes").addEventListener("click", openRustDiff);
 byId("apply").addEventListener("click", () => {
   dialog.close();
   action("apply");

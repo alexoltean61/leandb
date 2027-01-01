@@ -27,3 +27,5 @@ refinement claim does not hold for this revision.
 
 See [Q18 bucket overflow](q18-bucket-overflow/README.md) for the generic-row
 counterexample and its replay instructions.
+See [Q18 capacity shift](q18-capacity-shift/README.md) for the repaired Rust
+revision whose sizing loop uses left shifts.

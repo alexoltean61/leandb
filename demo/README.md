@@ -54,8 +54,8 @@ use for SSH.
 ssh -N -L 8765:127.0.0.1:8765 USER@SERVER
 ```
 
-Open <http://127.0.0.1:8765>. Each participant can set a leaderboard name before
-opening a new session.
+Open <http://127.0.0.1:8765> to explore the paper figure on **Home**. Select
+**QEVaaS** to open the workbench and set a leaderboard name for your session.
 
 ## Run a query
 

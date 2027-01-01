@@ -11,10 +11,16 @@ from .workflows import RUST_UPLOAD_LIMIT, submit
 
 STATIC = DEMO / "static"
 STATIC_ASSETS = {
-  "/": "index.html",
+  "/": "home.html",
+  "/qevaas": "index.html",
+  "/qevaas/": "index.html",
   "/app.js": "app.js",
+  "/home.js": "home.js",
+  "/menu.js": "menu.js",
   "/css/style.css": "css/style.css",
   "/css/branding.css": "css/branding.css",
+  "/css/home.css": "css/home.css",
+  "/figures/leandb-1.png": "figures/leandb-1.png",
   "/icons/unibuc-logo.jpg": "icons/unibuc-logo.jpg",
   "/icons/utn-logo.png": "icons/utn-logo.png",
   "/icons/duckdb-icon.png": "icons/duckdb-icon.png",

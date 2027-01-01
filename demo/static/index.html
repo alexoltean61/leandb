@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LeanDB</title>
+  <title>QEVaaS · LeanDB</title>
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/branding.css">
+  <script src="/menu.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -20,6 +21,13 @@
         <img src="/icons/utn-logo.png" alt="University of Technology Nuremberg" width="800" height="159">
       </div>
     </div>
+    <details class="page-menu">
+      <summary><span class="menu-icon" aria-hidden="true"></span><span class="sr-only">Menu</span></summary>
+      <nav aria-label="Main menu">
+        <a href="/">Home</a>
+        <a href="/qevaas" aria-current="page">QEVaaS</a>
+      </nav>
+    </details>
     <div class="participant">
       <label for="participant" class="sr-only">Leaderboard name</label>
       <input id="participant" maxlength="36" placeholder="Guest" autocomplete="nickname">
@@ -67,15 +75,15 @@
             <div id="messages" class="messages" aria-live="polite"></div>
           </div>
           <aside id="chat-files" class="chat-files" aria-labelledby="chat-files-title" hidden>
-            <h3 id="chat-files-title">Rust file</h3>
+            <h3 id="chat-files-title">Source file</h3>
             <div class="chat-file">
               <button type="button" class="quiet" id="chat-rust-file" aria-haspopup="dialog">
                 <span id="chat-rust-name"></span><span class="file-arrow" aria-hidden="true"></span>
               </button>
-              <span id="rust-changes" hidden>
+              <button type="button" class="quiet" id="rust-changes" aria-haspopup="dialog" hidden>
                 <span id="lines-added"></span><span class="sr-only"> lines added, </span>
                 <span id="lines-removed"></span><span class="sr-only"> lines removed</span>
-              </span>
+              </button>
             </div>
           </aside>
         </div>

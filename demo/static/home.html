@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Home · LeanDB</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/branding.css">
+  <link rel="stylesheet" href="/css/home.css">
+  <script src="/menu.js" defer></script>
+  <script src="/home.js" defer></script>
+</head>
+<body class="paper-home">
+  <header class="top">
+    <div class="identity">
+      <div class="identity-title">
+        <span class="mark" aria-hidden="true">❐</span>
+        <strong>LeanDB</strong>
+      </div>
+      <div class="university-logos">
+        <img class="unibuc-logo" src="/icons/unibuc-logo.jpg" alt="University of Bucharest" width="877" height="673">
+        <img src="/icons/utn-logo.png" alt="University of Technology Nuremberg" width="800" height="159">
+      </div>
+    </div>
+    <details class="page-menu">
+      <summary><span class="menu-icon" aria-hidden="true"></span><span class="sr-only">Menu</span></summary>
+      <nav aria-label="Main menu">
+        <a href="/" aria-current="page">Home</a>
+        <a href="/qevaas">QEVaaS</a>
+      </nav>
+    </details>
+  </header>
+  <main class="home-page">
+    <h1>Verifying Synthesized Query Engines With Lean</h1>
+    <figure class="paper-figure">
+      <div class="diagram-view" tabindex="0" role="region" aria-label="Interactive figure from the LeanDB paper">
+        <div id="paper-diagram">
+          <img src="/figures/leandb-1.png" width="2406" height="600"
+            alt="A SQL query branches into a first-order query and a Rust engine. Charon and Aeneas extract the engine into Lean. The correctness square compares evaluating the specification on the abstract database with running the extracted query and abstracting its result.">
+          <button class="diagram-step" type="button" data-snippet="leandb-query-sql" aria-haspopup="dialog" aria-label="SQL query" title="SQL query"></button>
+          <button class="diagram-step" type="button" data-snippet="leandb-query-fo" aria-haspopup="dialog" aria-label="First-order query" title="First-order query"></button>
+          <button class="diagram-step" type="button" data-snippet="leandb-query-rust" aria-haspopup="dialog" aria-label="Rust engine" title="Rust engine"></button>
+          <button class="diagram-step" type="button" data-snippet="leandb-query-lean" aria-haspopup="dialog" aria-label="Extracted Lean function" title="Extracted Lean function"></button>
+          <button class="diagram-step" type="button" data-snippet="leandb-query-lemma" aria-haspopup="dialog" aria-label="Correctness theorem" title="Correctness theorem"></button>
+        </div>
+      </div>
+    </figure>
+  </main>
+  <dialog id="paper-snippet" aria-labelledby="paper-snippet-title">
+    <div class="section-head">
+      <h2 id="paper-snippet-title"></h2>
+      <form method="dialog">
+        <button class="quiet" autofocus>Close</button>
+      </form>
+    </div>
+    <div id="paper-snippet-content"></div>
+  </dialog>
+
+  <template id="leandb-query-sql">
+    <pre><code><span class="k">SELECT</span> t.imdb_id, ci.person_id
+<span class="k">FROM</span> cast_info <span class="k">AS</span> ci
+<span class="k">JOIN</span> title <span class="k">AS</span> t <span class="k">ON</span> t.id <span class="o">=</span> ci.movie_id;</code></pre>
+  </template>
+
+  <template id="leandb-query-fo">
+    <pre><code><span class="lean-keyword">def</span> q_fol : Query <span class="lean-operator">:=</span> {{
+  (t.imdb_id, ci.person_id) <span class="lean-operator">|</span>
+  CastInfo(..., ci.person_id, ci.movie_id, ...) <span class="lean-operator">∧</span>
+  Title(t.id, ..., t.imdb_id, ...) <span class="lean-operator">∧</span>
+  t.id <span class="lean-operator">=</span> ci.movie_id
+}}</code></pre>
+  </template>
+
+  <template id="leandb-query-rust">
+    <pre><code><span class="k">pub</span> <span class="k">fn</span> <span class="nf">get_title</span>(db: <span class="o">&amp;</span>Db, idx: <span class="nb">i32</span>) <span class="k">-&gt;</span> <span class="nb">Option</span><span class="o">&lt;&amp;</span>Title<span class="o">&gt;</span> {
+  <span class="k">for</span> i <span class="k">in</span> <span class="mi">0</span><span class="o">..</span>db.titles<span class="nf">.len</span>() {
+    <span class="k">let</span> t <span class="o">=</span> <span class="o">&amp;</span>db.titles[i];
+    <span class="k">if</span> t.id <span class="o">==</span> idx {
+      <span class="k">return</span> <span class="nf">Some</span>(t);
+    }
+  }
+  <span class="k">return</span> <span class="nb">None</span>;
+}
+
+<span class="k">pub</span> <span class="k">fn</span> <span class="nf">q</span>(db: <span class="o">&amp;</span>Db) <span class="k">-&gt;</span> <span class="nb">Vec</span><span class="o">&lt;</span>Q<span class="o">&gt;</span> {
+  <span class="k">let</span> <span class="k">mut</span> res: <span class="nb">Vec</span><span class="o">&lt;</span>Q<span class="o">&gt;</span> <span class="o">=</span> <span class="nn">Vec</span>::<span class="nf">new</span>();
+  <span class="k">for</span> i <span class="k">in</span> <span class="mi">0</span><span class="o">..</span>db.cast_infos<span class="nf">.len</span>() {
+    <span class="k">let</span> ci <span class="o">=</span> <span class="o">&amp;</span>db.cast_infos[i];
+    <span class="k">match</span> <span class="nf">get_title</span>(db, ci.movie_id) {
+      <span class="nf">Some</span>(t) <span class="k">=&gt;</span> res<span class="nf">.push</span>(Q {
+        t_imdb_id: t.imdb_id,
+        ci_person_id: ci.person_id
+      }),
+      <span class="nb">None</span> <span class="k">=&gt;</span> (),
+    }
+  }
+  res
+}</code></pre>
+  </template>
+
+  <template id="leandb-query-lean">
+    <pre><code><span class="lean-keyword">def</span> get_title (db : Db) (idx : Std.I32) : Result (Option Title) <span class="lean-operator">:=</span> <span class="lean-keyword">do</span>
+  <span class="lean-keyword">let</span> i <span class="lean-operator">:=</span> alloc.vec.Vec.len db.titles
+  get_title_loop { start <span class="lean-operator">:=</span> 0#usize, «end» <span class="lean-operator">:=</span> i } db.titles idx
+
+<span class="lean-keyword">def</span> q_loop.body (v : Vec CastInfo) (v1 : Vec Title) (iter : Range Usize)
+    (res : Vec Q) : Result (ControlFlow (Range Usize <span class="lean-operator">×</span> Vec Q) (Vec Q)) <span class="lean-operator">:=</span> <span class="lean-keyword">do</span>
+  <span class="lean-keyword">let</span> (o, iter1) <span class="lean-operator">←</span> IteratorRange.next StepUsize iter
+  <span class="lean-keyword">match</span> o <span class="lean-keyword">with</span>
+  <span class="lean-operator">|</span> none <span class="lean-operator">=&gt;</span> ok (done res)
+  <span class="lean-operator">|</span> some i <span class="lean-operator">=&gt;</span>
+    <span class="lean-keyword">let</span> ci <span class="lean-operator">←</span> Vec.index (slice.index.SliceIndexUsizeSlice CastInfo) v i
+    <span class="lean-keyword">let</span> o1 <span class="lean-operator">←</span> get_title { cast_infos <span class="lean-operator">:=</span> v, titles <span class="lean-operator">:=</span> v1 } ci.movie_id
+    <span class="lean-keyword">match</span> o1 <span class="lean-keyword">with</span>
+    <span class="lean-operator">|</span> none <span class="lean-operator">=&gt;</span> ok (cont (iter1, res))
+    <span class="lean-operator">|</span> some t <span class="lean-operator">=&gt;</span>
+      <span class="lean-keyword">let</span> res1 <span class="lean-operator">←</span> Vec.push res ({
+        t_imdb_id <span class="lean-operator">:=</span> t.imdb_id,
+        ci_person_id <span class="lean-operator">:=</span> ci.person_id
+      } : Q)
+      ok (cont (iter1, res1))
+
+<span class="lean-keyword">def</span> q (db : Db) : Result (Vec Q) <span class="lean-operator">:=</span> <span class="lean-keyword">do</span>
+  loop (<span class="lean-keyword">fun</span> (iter1, res1) <span class="lean-operator">=&gt;</span>
+    q_loop.body db.cast_infos db.titles iter1 res1)
+    ({ start <span class="lean-operator">:=</span> 0#usize, «end» <span class="lean-operator">:=</span> Vec.len db.cast_infos }, (Vec.new Q))</code></pre>
+  </template>
+
+  <template id="leandb-query-lemma">
+    <p>The theorem assumes a primary key constraint on <code>title.id</code>.</p>
+    <pre><code><span class="lean-keyword">theorem</span> q_sat_spec (db : Db)
+  (hPk : <span class="lean-operator">∀</span> t₁ <span class="lean-operator">∈</span> db.titles.val, <span class="lean-operator">∀</span> t₂ <span class="lean-operator">∈</span> db.titles.val,
+    t₁.id <span class="lean-operator">=</span> t₂.id <span class="lean-operator">→</span> t₁ <span class="lean-operator">=</span> t₂) :
+  (q db) <span class="lean-operator">⦃</span> res <span class="lean-operator">=&gt;</span> <span class="lean-operator">↟</span>res <span class="lean-operator">=</span> q_sql.output <span class="lean-operator">↟</span>db <span class="lean-operator">⦄</span></code></pre>
+  </template>
+</body>
+</html>

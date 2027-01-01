@@ -46,6 +46,7 @@ class Session:
   messages: list = field(default_factory=list)
   current: Revision | None = None
   pending: Revision | None = None
+  failed_repair_diff: str = ""
   failed_benchmark: tuple[Revision, str] | None = None
   busy: str | None = None
   stage: str = ""
@@ -108,6 +109,7 @@ def activate(session, revision):
       session.previous = session.current.time
     session.current = revision
     session.pending = None
+    session.failed_repair_diff = ""
     session.failed_benchmark = None
 
 
@@ -179,7 +181,7 @@ def snapshot(session):
       "rustImported": session.rust_imported,
       "leaderboard": leaderboard(session), "messages": session.messages[:],
       "busy": session.busy, "stage": session.stage, "diff": revision.diff if revision else "",
-      "repairDiff": session.pending.diff if session.pending else "",
+      "repairDiff": session.pending.diff if session.pending else session.failed_repair_diff,
       "canStop": session.cancel is not None and not session.cancel.is_set(),
       "extraction": revision.extraction if revision else "unchecked",
       "resultCheck": checked.result_check if checked else "unchecked",

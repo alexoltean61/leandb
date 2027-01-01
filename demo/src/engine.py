@@ -144,7 +144,7 @@ def cancellable_foundry_request(body, cancel):
 
 def model_turn(query, columns, source, history, request, diagnostics="", *,
                repair_context=False, benchmark_failure=None, benchmark_metrics=None,
-               model=MODEL, effort=EFFORT, on_usage=None, cancel=None):
+               verification_status=None, model=MODEL, effort=EFFORT, on_usage=None, cancel=None):
   replacement_header = "Replace the Rust file."
   schema = "\n".join(f"db.{table}: " + ", ".join(f"{n} {t}" for n, t in fields)
                      for table, fields in columns.items())
@@ -156,6 +156,8 @@ def model_turn(query, columns, source, history, request, diagnostics="", *,
              f"\n\nCurrent source:\n{source}\n\nRecent chat:\n{history}")
   if benchmark_metrics:
     context += f"\n\nRecorded benchmark metrics (null means unavailable):\n{json.dumps(benchmark_metrics, indent=2)}"
+  if verification_status:
+    context += f"\n\nRecorded verification status by Rust revision\n{json.dumps(verification_status, indent=2)}"
   if benchmark_failure:
     failed_source, error = benchmark_failure
     context += (f"\n\nMost recent Rust candidate that failed to benchmark:\n{failed_source}"
