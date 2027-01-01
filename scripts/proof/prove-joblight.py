@@ -51,7 +51,7 @@ LEAN_MCP_TOOLS = (
 
 def extracted_entry(source, implementation, query, layout):
   if implementation == "demo":
-    if (layout != "FullRow" or len(re.findall(r"(?m)^namespace DemoQuery$", source)) != 1
+    if (len(re.findall(r"(?m)^namespace DemoQuery$", source)) != 1
         or len(re.findall(r"(?m)^def run(?=[ \t\n])", source)) != 1):
       raise ValueError(f"cannot identify DemoQuery.run for JOB-light Q{query}")
     return "DemoQuery", "DemoQuery.run"
@@ -96,8 +96,9 @@ def validate_catalog_sources(target, query, implementation, lean_module, namespa
   if implementation == "demo":
     schema = ROOT / "joblight-columns.json"
     inputs.append(schema)
-    spec, contract = contracts.render_generic_catalog(query, lean_module, statement, source,
-                                                      json.loads(schema.read_text()))
+    render = (contracts.render_demo_compact_catalog if lean_module.endswith(".CompactRow")
+              else contracts.render_generic_catalog)
+    spec, contract = render(query, lean_module, statement, source, json.loads(schema.read_text()))
   else:
     render = (contracts.render_compact_catalog if lean_module.endswith(".CompactRow")
               else contracts.render_catalog)
@@ -518,7 +519,7 @@ def verify(lean_module, contract, solution, entry, directory, env, workspace=Non
 
 def proof_prompt(entry, query, implementation, layout, solution, proof, scratch, lean_module, contract):
   namespace = contract_namespace(solution)
-  if implementation == "demo":
+  if implementation == "demo" and layout == "FullRow":
     inputs = ("Use the fixed generic row abstraction and SQL specification from Spec.lean. "
               "The contract's checkedRun calls DemoQuery.run and rejects malformed output rows. "
               "Show that each returned row has the required arity and contains integer ID cells.")
@@ -609,7 +610,7 @@ def main():
   query = args.query
   folder = "Demo" if implementation == "demo" else METHODS[implementation]
   lean_module = f"VerifiedBespoke.Joblight.{folder}.Q{query}"
-  supports_compact = implementation != "demo" and query in compact_entries(implementation)
+  supports_compact = implementation == "demo" or query in compact_entries(implementation)
   layout = args.input_layout or ("CompactRow" if supports_compact else "FullRow")
   if layout == "CompactRow" and not supports_compact:
     parser.error(f"no CompactRow entry point for {implementation} Q{query}")

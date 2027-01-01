@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .bench import DEMO, ROOT, joblight_columns, table_columns
+from .bench import DEMO, ROOT, compact_schema, compact_types, joblight_columns, table_columns
 from .budget import load_settings, responses_usage
 
 DEFAULT_ENDPOINT = "https://data-systems-codex.services.ai.azure.com/openai/v1"
@@ -146,9 +146,12 @@ def model_turn(query, columns, source, history, request, diagnostics="", *,
                repair_context=False, benchmark_failure=None, benchmark_metrics=None,
                verification_status=None, model=MODEL, effort=EFFORT, on_usage=None, cancel=None):
   replacement_header = "Replace the Rust file."
-  schema = "\n".join(f"db.{table}: " + ", ".join(f"{n} {t}" for n, t in fields)
-                     for table, fields in columns.items())
-  abi = read_prompt("generic").format(schema=schema)
+  if query.benchmark == "joblight":
+    abi = read_prompt("compact").format(schema=compact_types(*compact_schema(query, columns)))
+  else:
+    schema = "\n".join(f"db.{table}: " + ", ".join(f"{n} {t}" for n, t in fields)
+                       for table, fields in columns.items())
+    abi = read_prompt("tpch").format(schema=schema)
   common = read_prompt("instructions").format(replacement_header=replacement_header)
   instructions = f"{common}\n\n{abi}"
   benchmark = "JOBlight" if query.benchmark == "joblight" else "TPC-H"
@@ -394,10 +397,9 @@ def measure(crate, dataset, logs, *, on_stage, cancel=None):
 
 
 def check_projected_results(query, columns, crate, dataset, report, *, on_stage, cancel=None):
-  from .bench import compare_projected_rows, duckdb, write_harness
+  from .bench import compare_projected_rows, duckdb
   on_stage("Waiting for the Rust benchmark slot to compare results…")
   with build_slot(cancel, timeout=RUST_QUEUE_TIMEOUT):
-    write_harness(columns, crate)
     binary = build_release(crate, report, cancel)
     on_stage("Running Rust once and comparing sorted projected rows with DuckDB…")
     with tempfile.TemporaryDirectory(prefix="result-check-", dir=report) as temporary:
@@ -475,13 +477,15 @@ def audit_generated(path, entry, report_dir, *, cancel=None):
 
 def proof_workspace(query, crate, generated, workspace):
   """Stage the launcher and only the shared Lean inputs it needs."""
-  target = workspace / "lean" / query.proof_target
+  path = query.proof_target
+  target = workspace / "lean" / path
   if not generated.is_file():
     raise ValueError(f"Missing audited extraction: {generated}")
   columns = joblight_columns(query, table_columns())
   contracts = import_module("scripts.contract.gen-joblight-contracts")
-  module = ".".join(query.proof_target.parts)
-  spec, contract = contracts.render_generic_catalog(query.number, module, query.sql, generated.read_text(), columns)
+  module = ".".join(path.parts)
+  spec, contract = contracts.render_demo_compact_catalog(
+    query.number, module, query.sql, generated.read_text(), columns)
   workspace.mkdir()
   for name in ("Cargo.toml", "Cargo.lock"):
     shutil.copyfile(crate / name, workspace / name)
@@ -500,7 +504,6 @@ def proof_workspace(query, crate, generated, workspace):
   shutil.copytree(shared, isolated_lean / "VerifiedBespoke",
                   ignore=lambda folder, names: {"Joblight", "TPC_H", "Tpch"} & set(names)
                   if Path(folder) == shared else set())
-  shutil.copyfile(DEMO / "lean/GenericRows.lean", isolated_lean / "VerifiedBespoke/GenericRows.lean")
   target.mkdir(parents=True)
   shutil.copyfile(generated, target / "Generated.lean")
   (target / "Spec.lean").write_text(spec)
@@ -520,7 +523,9 @@ def proof_environment():
 
 def check_proof_inputs(query, workspace, on_line):
   launcher = workspace / "scripts/proof/prove-joblight.py"
-  run([sys.executable, launcher, "--implementation", "demo", "--query", str(query.number), "--prepare-only"],
+  command = [sys.executable, launcher, "--implementation", "demo", "--query", str(query.number),
+             "--prepare-only"]
+  run(command,
       workspace / "proof-setup.log",
       cwd=workspace, env=proof_environment(), timeout=3600, on_line=on_line, limit_memory=False)
 

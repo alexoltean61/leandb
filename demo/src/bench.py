@@ -34,7 +34,7 @@ class Query:
 
   @property
   def proof_target(self):
-    return Path(f"VerifiedBespoke/Joblight/Demo/Q{self.number}/FullRow")
+    return Path(f"VerifiedBespoke/Joblight/Demo/Q{self.number}/CompactRow")
 
 
 @cache
@@ -126,7 +126,7 @@ def prepare(query, directory):
   return columns, median(samples)
 
 
-def generic_source(columns):
+def tpch_source(columns):
   fields = "".join(f"  pub {table}: Vec<Vec<Cell>>,\n" for table in columns)
   return f"""#[derive(Clone)]
 pub enum Cell {{
@@ -148,10 +148,10 @@ pub fn run(db: &Db) -> Vec<Vec<Cell>> {{
 """
 
 
-def generic_harness(columns):
-  fields = "\n".join(f'    {table}: table("{table}", &root)?,' for table in columns)
-  return f"""use demo_query::{{Cell, Db, run}};
+def rust_harness(imports, helpers, fields):
+  return f"""use demo_query::{{{imports}}};
 {(RUST_HARNESSES / 'runner.rs').read_text()}
+{helpers}
 fn main() -> Result<(), Box<dyn std::error::Error>> {{
   let root = std::env::args().nth(1).ok_or("data directory required")?;
   let progress = std::env::var_os("LEANDB_BENCH_PROGRESS").is_some();
@@ -169,27 +169,75 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
 """
 
 
-def rust_scaffold():
-  return ('use crate::{Cell, Db};\n\npub fn query(_db: &Db) -> Vec<Vec<Cell>> {\n'
+def compact_schema(query, columns):
+  contracts = import_module("scripts.contract.gen-joblight-contracts")
+  return contracts.demo_compact_schema(*contracts.catalog_query(query.sql), columns)
+
+
+def compact_types(rows, output):
+  definitions = []
+  for row_type, names in rows.values():
+    fields = "\n".join(f"  pub {name}: {'i32' if name == 'id' else 'Option<i32>'}," for name in names)
+    definitions.append(f"pub struct {row_type} {{\n{fields}\n}}")
+  fields = "\n".join(f"  pub {table}: Vec<{row_type}>," for table, (row_type, _) in rows.items())
+  definitions.append(f"pub struct Db {{\n{fields}\n}}")
+  result = "\n".join(f"  pub {name}: i32," for name in output)
+  definitions.append(f"pub struct OutputRow {{\n{result}\n}}")
+  return "\n\n".join(definitions)
+
+
+def compact_harness(rows, output):
+  imports = ", ".join(["Db", "OutputRow", *(row_type for row_type, _ in rows.values()), "run"])
+  fields = []
+  for table, (row_type, names) in rows.items():
+    members = "\n".join(f"      {name}: {'int' if name == 'id' else 'nullable_int'}(fields)?," for name in names)
+    fields.append(f'    {table}: compact_table("{table}", &root, |fields| Ok({row_type} {{\n{members}\n    }}))?,')
+  helpers = (RUST_HARNESSES / "compact.rs").read_text()
+  output_format = r"\t".join("{}" for _ in output)
+  output_fields = ", ".join(f"row.{name}" for name in output)
+  helpers += f"""
+fn write_projected_rows(path: &str, rows: Vec<OutputRow>) -> Result<(), Box<dyn std::error::Error>> {{
+  let mut output = std::io::BufWriter::new(std::fs::File::create(path)?);
+  for row in rows {{
+    writeln!(output, "{output_format}", {output_fields})?;
+  }}
+  output.flush()?;
+  Ok(())
+}}
+"""
+  return rust_harness(imports, helpers, "\n".join(fields))
+
+
+def rust_scaffold(query):
+  row_type, imports = ("OutputRow", "Db, OutputRow") if query.benchmark == "joblight" else ("Vec<Cell>", "Cell, Db")
+  return (f'use crate::{{{imports}}};\n\npub fn query(_db: &Db) -> Vec<{row_type}> {{\n'
           '  todo!("Implement the selected query")\n}\n')
 
 
-def setup_crate(columns, root):
+def setup_crate(query, columns, root):
   (root / "src").mkdir(parents=True)
   (root / "Cargo.toml").write_text('[package]\nname = "demo_query"\nversion = "0.1.0"\nedition = "2024"\n'
                                   '\n[profile.release]\noverflow-checks = true\n')
-  (root / "src/lib.rs").write_text(generic_source(columns))
-  write_harness(columns, root)
+  if query.benchmark == "joblight":
+    rows, output = compact_schema(query, columns)
+    lib = compact_types(rows, output) + """
+
+mod candidate;
+
+pub fn run(db: &Db) -> Vec<OutputRow> {
+  candidate::query(db)
+}
+"""
+    harness = compact_harness(rows, output)
+  else:
+    lib = tpch_source(columns)
+    fields = "\n".join(f'    {table}: table("{table}", &root, read_tpch_row)?,' for table in columns)
+    harness = rust_harness("Cell, Db, run", (RUST_HARNESSES / "tpch.rs").read_text(), fields)
+  (root / "src/lib.rs").write_text(lib)
+  (root / "src/main.rs").write_text(harness)
   path = root / "src/candidate.rs"
-  path.write_text(rust_scaffold())
+  path.write_text(rust_scaffold(query))
   return path
-
-
-def write_harness(columns, root):
-  path = root / "src/main.rs"
-  source = generic_harness(columns)
-  if not path.is_file() or path.read_text() != source:
-    path.write_text(source)
 
 
 def tsv_scan(path, columns):

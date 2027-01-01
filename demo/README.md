@@ -62,13 +62,15 @@ Open <http://127.0.0.1:8765> to explore the paper figure on **Home**. Select
 1. Pick JOBlight or TPC-H, then choose a query. The SQL editor shows the
    benchmark's fixed statement. JOBlight uses the tuple-returning workload
    used by the repository's DuckDB comparison. The demo loads only the columns
-   used by the selected JOBlight query.
+   used by the selected JOBlight query and generates compact Rust row structs
+   from that schema. The candidate starts with `query(&Db) -> Vec<OutputRow>`.
 2. Ask the Foundry agent to write the first Rust implementation, then use chat
    to optimize it. To reuse an existing query implementation, drop its `.rs`
    file into the **Verification** header or select **Import Rust** there. The demo
    builds and times it for the selected query. Start a new session to import
-   another file. Each successful build runs on preloaded data. The chart
-   shows DuckDB, the current and previous Rust revisions, and the best
+   another file. JOB-light imports use the same typed signature as synthesized
+   candidates. Each successful build runs on preloaded data.
+   The chart shows DuckDB, the current and previous Rust revisions, and the best
    verified time on the leaderboard. The leaderboard persists in SQLite.
 3. Select **Check extraction** to run Charon, Aeneas, and the Lean build and
    axiom check. If extraction fails, select **Check whether repairable**. Once the
@@ -84,11 +86,15 @@ Open <http://127.0.0.1:8765> to explore the paper figure on **Home**. Select
 5. For JOBlight, select **Prepare proof inputs** after extraction passes.
    The demo generates the specification and contract from the SQL and loader
    schema for all 70 queries. Lean checks the inputs against the stored extraction.
+   The contract bounds input rows and every equijoin of two or more input
+   relations, including the final answer. The generated specification counts
+   matches by movie ID after applying each relation's filters, with duplicates.
    Review `Spec.lean` and `Contract.lean` in the panel,
    then select **Start proof**. The launcher builds and checks the stored
    `Generated.lean` before starting Codex with the same Azure AI Foundry endpoint
    and key as demo chat.
-   The panel shows the candidate's proof and helper files as they appear.
+   The panel shows the candidate's proof and helper files and updates their
+   line counts during the run.
    If Lean verifies a refutation, the proof tab shows **Counterexample** and
    lets you open `Counterexample.lean`.
    A failed proof attempt leaves the timing intact.
@@ -96,7 +102,7 @@ Open <http://127.0.0.1:8765> to explore the paper figure on **Home**. Select
 Both engines warm up once and report the median of five single-threaded,
 in-memory executions. Rust compilation and data loading are outside the timer.
 Rust timing and extraction use the release profile with integer overflow checks
-enabled. The leaderboard uses timings from that profile.
+enabled. JOB-light leaderboard timings use the compact layout.
 Each Rust query call has a 30-second limit, including the warm-up.
 The DuckDB comparison runs outside the timer. A measured Rust revision enters
 the leaderboard once its Lean correctness proof passes.

@@ -224,8 +224,9 @@ function proofFileRow(name, label = name) {
   button.type = "button";
   button.setAttribute("aria-haspopup", "dialog");
   button.append(proofChevron());
-  if (name === "Correctness.lean") {
+  if (name === "Correctness.lean" || name.startsWith("Auxs/")) {
     const count = element("span", undefined, "proof-line-count muted");
+    count.dataset.fileName = name;
     count.hidden = true;
     button.append(count);
   }
@@ -271,9 +272,9 @@ function renderProofFiles(session) {
     }
     files.replaceChildren(...rows);
   }
-  const count = files.querySelector(".proof-line-count");
-  if (count) {
-    const lines = session?.correctnessLines;
+  const lineCounts = session?.proofFileLines ?? { "Correctness.lean": session?.correctnessLines };
+  for (const count of files.querySelectorAll(".proof-line-count")) {
+    const lines = lineCounts[count.dataset.fileName];
     count.hidden = lines == null;
     const text = lines == null ? "" : `${lines.toLocaleString()} ${lines === 1 ? "line" : "lines"}`;
     if (count.textContent !== text) count.textContent = text;

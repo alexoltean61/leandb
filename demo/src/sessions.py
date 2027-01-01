@@ -59,7 +59,8 @@ class Session:
 
   @property
   def leaderboard_dataset(self):
-    return f"release-overflow-checks:{self.data_id}"
+    profile = "release-overflow-checks:compact-row" if self.query.benchmark == "joblight" else "release-overflow-checks"
+    return f"{profile}:{self.data_id}"
 
   def message(self, who, text, *, verification=False):
     with self.lock:
@@ -164,11 +165,13 @@ def snapshot(session):
     revision = session.current
     checked = session.pending or revision
     files = preview_files(session)
-    correctness_lines = None
-    if correctness := files.get("Correctness.lean"):
+    proof_file_lines = {}
+    for name, path in files.items():
+      if name != "Correctness.lean" and not name.startswith("Auxs/"):
+        continue
       try:
-        with correctness.open("rb") as source:
-          correctness_lines = sum(1 for _ in source)
+        with path.open("rb") as source:
+          proof_file_lines[name] = sum(1 for _ in source)
       except OSError:
         pass
     return {
@@ -189,5 +192,6 @@ def snapshot(session):
       "repairReady": session.pending is not None,
       "proof": revision.proof if revision else "unproved", "proofAvailable": session.query.benchmark == "joblight",
       "proofPrepared": bool(revision and revision.proof_prepared),
-      "files": sorted(files), "correctnessLines": correctness_lines,
+      "files": sorted(files), "proofFileLines": proof_file_lines,
+      "correctnessLines": proof_file_lines.get("Correctness.lean"),
     }

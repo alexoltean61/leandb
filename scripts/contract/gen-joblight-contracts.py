@@ -67,6 +67,23 @@ def referenced_columns(projection, tables, predicates):
   return columns
 
 
+def demo_compact_schema(projection, tables, predicates, columns):
+  referenced = referenced_columns(projection, tables, predicates)
+  if set(columns) != set(referenced):
+    raise ValueError("the loader schema disagrees with the JOB-light SQL tables")
+  rows = {}
+  for table, fields in columns.items():
+    names = [name for name, _ in fields]
+    if (set(names) != referenced[table] or len(names) != len(set(names)) or "id" not in names
+        or any(kind != "INTEGER" for _, kind in fields)):
+      raise ValueError(f"expected the projected JOB-light integer columns for {table}")
+    rows[table] = f"{TABLES[table][0]}Row", names
+  output = [f"{TABLES[tables[alias]][2]}_{name}" for alias, name in (col.split(".") for col in projection)]
+  if any(not col.endswith(".id") for col in projection) or len(output) != len(set(output)):
+    raise ValueError("the JOB-light demo requires a projection of distinct non-null ID columns")
+  return rows, output
+
+
 def extracted_records(source, entry):
   """Read record fields and the input and result types of the Lean wrapper."""
   records = {}
@@ -75,9 +92,9 @@ def extracted_records(source, entry):
   ):
     records[record[1]] = dict(re.findall(r"(?m)^  (\w+) : (.+)$", record[2]))
   local_name = entry.split(".", 1)[1]
-  wrapper = re.search(rf"(?m)^def {re.escape(local_name)}[ \t]*\n([^=]*?)\s+:=", source)
+  wrapper = re.search(rf"(?m)^def {re.escape(local_name)}\s+([^=]*?)\s+:=", source)
   database = re.search(r"\(\w+\s*:\s*([\w.]+)\)", wrapper[1]) if wrapper else None
-  result = re.search(r"Result\s*\(alloc\.vec\.Vec\s+((?:\w+\.)+Row\w+)\)", wrapper[1]) if wrapper else None
+  result = re.search(r"Result\s*\(alloc\.vec\.Vec\s+([\w.]+)\)", wrapper[1]) if wrapper else None
   if not database or not result or database[1] not in records or result[1] not in records:
     raise ValueError("cannot identify the concrete result row or Db fields in Generated.lean")
   return records, database[1], result[1]
@@ -200,7 +217,8 @@ end {spec_namespace}.ProofContract
 def render_sql_spec(query, lean_module, namespace, spec_namespace, db_type,
     output_type, output_fields, projection, tables, query_formula, fields, abstractions, database,
     capacity=""):
-  output_namespace, row_type = output_type.rsplit(".", 1)
+  output_namespace, _, row_type = output_type.rpartition(".")
+  scope = f"{namespace}.{output_namespace}" if output_namespace else namespace
   selected, formula = query_formula
   projected_fields = [
     f"{TABLES[tables[alias]][2]}_{column}"
@@ -227,7 +245,7 @@ def render_sql_spec(query, lean_module, namespace, spec_namespace, db_type,
 import VerifiedBespoke.Abstraction
 import {lean_module}.Generated
 
-open Aeneas Aeneas.Std {namespace}.{output_namespace}
+open Aeneas Aeneas.Std {scope}
 
 namespace {spec_namespace}
 
@@ -274,13 +292,47 @@ def compact_relation(name, records, db_type):
   raise ValueError(f"unrecognized compact storage for SQL relation {name}")
 
 
-def compact_capacity(tables, predicates, vectors, accessors, db_type):
-  """Count bag rows for the catalog's title-centered equijoins, including duplicates."""
+def demo_join_capacity(tables, predicates, vectors, accessors, db_type, nullable):
+  title, filters = compact_join_filters(tables, predicates, accessors, nullable)
+  cases = []
+  for alias, table in tables.items():
+    row = "titleRow" if alias == title else "row"
+    key = f"some {row}.id.val" if alias == title else f"{row}.movie_id.map (fun id => id.val)"
+    if filters[alias]:
+      condition = " ∧ ".join(filters[alias])
+      key = f"if {condition} then\n      {key}\n    else none"
+    cases.append(f"  | .{table} => db.{table}.val.filterMap fun {row} =>\n    {key}")
+
+  ordered = [tables[title], *(name for alias, name in tables.items() if alias != title)]
+  key_cases = "\n".join(cases)
+  relations = ", ".join(f".{table}" for table in ordered)
+  return compact_input_capacity(vectors, db_type) + f"""def qualifyingMovieIds (db : {db_type}) : Rel → List Int
+{key_cases}
+
+/-- Count a filtered equijoin on the common movie ID, including duplicate rows. -/
+def joinCount (db : {db_type}) : List Rel → Nat
+  | [] => 1
+  | first :: rest =>
+    let keys := qualifyingMovieIds db
+    ((keys first).map fun movieId =>
+      (rest.map fun rel => ((keys rel).filter (· == movieId)).length).prod).sum
+
+/-- Every filtered join of two or more input relations, including the final join, fits in a vector. -/
+def JoinCapacity (db : {db_type}) : Prop :=
+  ∀ relations : List Rel,
+    relations.Sublist [{relations}] →
+    2 ≤ relations.length →
+    joinCount db relations ≤ Usize.max
+
+"""
+
+
+def compact_join_filters(tables, predicates, accessors, nullable=()):
+  """Validate the common join key and render each relation's local filters."""
   title = next((alias for alias, name in tables.items() if name == "title"), None)
   if title is None:
     raise ValueError("compact answer capacity requires a title-centered equijoin")
-  leaves = [alias for alias in tables if alias != title]
-  expected = {frozenset((f"{title}.id", f"{alias}.movie_id")) for alias in leaves}
+  expected = {frozenset((f"{title}.id", f"{alias}.movie_id")) for alias in tables if alias != title}
   joins = set()
   filters = {alias: [] for alias in tables}
   for left, op, right in predicates:
@@ -291,11 +343,29 @@ def compact_capacity(tables, predicates, vectors, accessors, db_type):
       joins.add(frozenset((left, right)))
     else:
       row = "titleRow" if alias == title else "row"
-      filters[alias].append(f"({row}{accessors[tables[alias]][column]}).val {op} ({right})")
+      table = tables[alias]
+      field = f"{row}{accessors[table][column]}"
+      if (table, column) in nullable:
+        filters[alias].append(f"({field}.any fun value => decide (value.val {op} ({right}))) = true")
+      else:
+        filters[alias].append(f"({field}).val {op} ({right})")
   if joins != expected:
     raise ValueError("compact answer capacity requires joins from title.id to each movie_id")
+  return title, filters
 
+
+def compact_input_capacity(vectors, db_type):
   lengths = " ∧\n  ".join(f"db.{field}.val.length < Usize.max" for field in vectors.values())
+  return f"""def InputCapacity (db : {db_type}) : Prop :=
+  {lengths}
+
+"""
+
+
+def compact_capacity(tables, predicates, vectors, accessors, db_type):
+  """Count bag rows for the catalog's title-centered equijoins, including duplicates."""
+  title, filters = compact_join_filters(tables, predicates, accessors)
+  leaves = [alias for alias in tables if alias != title]
   products = []
   for alias in leaves:
     name = tables[alias]
@@ -308,10 +378,7 @@ def compact_capacity(tables, predicates, vectors, accessors, db_type):
     count = f"if {condition} then\n      {product}\n    else 0"
   else:
     count = " *\n    ".join(products) or "1"
-  return f"""def InputCapacity (db : {db_type}) : Prop :=
-  {lengths}
-
-/-- Count matching rows with SQL bag multiplicities before abstraction to a set. -/
+  return compact_input_capacity(vectors, db_type) + f"""/-- Count matching rows with SQL bag multiplicities before abstraction to a set. -/
 def answerCount (db : {db_type}) : Nat :=
   (db.{vectors["title"]}.val.map fun titleRow =>
     {count}).sum
@@ -338,8 +405,52 @@ def render_compact_catalog(query, implementation, lean_module, namespace, entry,
   spec_namespace = f"JoblightCompactRowQ{query}_{implementation.replace('-', '_')}"
   spec = render_sql_spec(query, lean_module, namespace, spec_namespace, db_type_name,
     output_type, records[output_type], projection, tables, formula, fields, [], database, capacity)
+  return spec, render_compact_contract(query, lean_module, spec_namespace, db_type_name, entry)
+
+
+def render_demo_compact_catalog(query, lean_module, sql, source, columns):
+  projection, tables, predicates = catalog_query(sql)
+  rows, output = demo_compact_schema(projection, tables, predicates, columns)
+  entry = "DemoQuery.run"
+  records, db_type, output_type = extracted_records(source, entry)
+  db_fields = {table: f"alloc.vec.Vec {row_type}" for table, (row_type, _) in rows.items()}
+  if db_type != "Db" or records[db_type] != db_fields:
+    raise ValueError("the extracted DemoQuery.Db disagrees with the compact loader schema")
+  if output_type != "OutputRow" or list(records[output_type].items()) != [(name, "Std.I32") for name in output]:
+    raise ValueError("the extracted DemoQuery.OutputRow disagrees with the SQL projection")
+
+  fields, accessors, nullable, database = {}, {}, set(), []
+  for table in tables.values():
+    row_type, names = rows[table]
+    types = [(name, "Std.I32" if name == "id" else "Option Std.I32") for name in names]
+    if list(records.get(row_type, {}).items()) != types:
+      raise ValueError(f"the extracted {row_type} disagrees with the compact loader schema")
+    fields[table] = dict.fromkeys(names, "Std.I32")
+    accessors[table] = {name: f".{name}" for name in names}
+    optional = [name for name in names if name != "id"]
+    nullable.update((table, name) for name in optional)
+    if optional:
+      bindings = "\n".join(f"        let {name} ← row.{name}" for name in optional)
+      values = ", ".join("row.id.val" if name == "id" else f"{name}.val" for name in names)
+      database.append(f"    | .{table} => (db.{table}.val.filterMap fun row => do\n{bindings}\n"
+                      f"        pure ⟨{values}⟩).toFinset")
+    else:
+      database.append(f"    | .{table} => (db.{table}.val.map fun row => row.id.val).toFinset")
+
+  db_type_name = "DemoQuery.Db"
+  vectors = {table: table for table in rows}
+  capacity = demo_join_capacity(tables, predicates, vectors, accessors, db_type_name, nullable)
+  spec_namespace = f"JoblightDemoQ{query}"
+  spec = render_sql_spec(query, lean_module, "DemoQuery", spec_namespace, db_type_name,
+    output_type, records[output_type], projection, tables, sql_formula(projection, tables, predicates, fields),
+    fields, [], database, capacity)
+  return spec, render_compact_contract(query, lean_module, spec_namespace, db_type_name, entry,
+                                       capacity="JoinCapacity")
+
+
+def render_compact_contract(query, lean_module, spec_namespace, db_type_name, entry, *, capacity="AnswerCapacity"):
   fol = f"q{query}_fol"
-  contract = f"""{COMPACT_CATALOG_HEADER}
+  return f"""{COMPACT_CATALOG_HEADER}
 import VerifiedBespoke.Correctness
 import {lean_module}.Spec
 
@@ -352,11 +463,10 @@ namespace {spec_namespace}.ProofContract
 abbrev ExpectedSolution := CorrectnessSolution {entry} {fol}
 
 def expectedHyp (db : {db_type_name}) : Prop :=
-  InputCapacity db ∧ AnswerCapacity db
+  InputCapacity db ∧ {capacity} db
 
 end {spec_namespace}.ProofContract
 """
-  return spec, contract
 
 
 def generic_capacity(tables, predicates, positions):

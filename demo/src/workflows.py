@@ -32,7 +32,7 @@ def benchmark_data(session, cancel=None):
 
 def create_revision(session, columns):
   root = session.root / "revisions" / uuid4().hex
-  source = setup_crate(columns, root)
+  source = setup_crate(session.query, columns, root)
   return sessions.Revision(root, source)
 
 
@@ -146,7 +146,7 @@ def process(session, action, prompt, *, repair_context=False):
           for name, revision in (("active_rust", old), ("proposed_repair", session.pending))
           if revision is not None
         }
-      before = old.source.read_text() if old else rust_scaffold()
+      before = old.source.read_text() if old else rust_scaffold(session.query)
       benchmark_metrics = {"duckdb_median_ms": session.baseline, "previous_rust_median_ms": session.previous}
       if old:
         benchmark_metrics["active_rust"] = {**rust_metrics(old.root / "logs/rust-run.log"), "median_ms": old.time}
