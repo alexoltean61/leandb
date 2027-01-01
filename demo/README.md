@@ -75,8 +75,9 @@ opening a new session.
    candidate passes, use **Check proposed repair** to review the Rust diff,
    then **Apply repair** to make it active.
    During repair, the agent receives excerpts from the extractor source when its
-   diagnostic includes a compiler location. If the proposed code produces another
-   Charon or Aeneas error, the agent gets one further attempt with that diagnostic.
+   diagnostic includes a compiler location. If the proposed repair hits a Charon
+   or Aeneas error, emits a Lean placeholder, or depends on an axiom outside the
+   allowlist, the agent gets one further attempt with that diagnostic.
 4. After extraction passes, you can select **Check DuckDB result** to compare
    sorted projected ID rows from Rust and DuckDB using the same input data.
    A **✅ Match** includes duplicate counts.

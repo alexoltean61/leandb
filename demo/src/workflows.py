@@ -159,7 +159,7 @@ def process(session, action, prompt, *, repair_context=False):
       if action == "repair":
         try:
           check_extraction(session, revision, cancel=cancel)
-        except engine.ExtractionToolError:
+        except engine.ExtractionError:
           diagnostics = revision.diagnostics
           session.step("The first repair failed extraction. Trying one more revision…")
           sessions.BUDGET.check(session.id)

@@ -76,8 +76,8 @@ class Cancelled(Exception):
   pass
 
 
-class ExtractionToolError(ValueError):
-  pass
+class ExtractionError(ValueError):
+  """An extraction diagnostic the agent can address by revising the Rust."""
 
 
 def check_cancelled(cancel):
@@ -329,7 +329,7 @@ def run(argv, log, *, cwd=None, env=None, timeout=180, on_line=None, secret="", 
     if child.returncode in (-signal.SIGXFSZ, 128 + signal.SIGXFSZ):
       output = f"Process exceeded its {file_limit_mib:,} MiB per-file limit.\n{output}"
     if extraction_tool:
-      raise ExtractionToolError(extraction_failure(extraction_tool, output, child.returncode))
+      raise ExtractionError(extraction_failure(extraction_tool, output, child.returncode))
     tail = output[-4500:].strip()
     raise ValueError(tail or f"Process exited with status {child.returncode}.")
 
@@ -437,7 +437,7 @@ def extract(crate, destination, report_dir, *, cancel=None):
   source = path.read_text()
   if match := PLACEHOLDERS.search(source):
     line = source.count("\n", 0, match.start()) + 1
-    raise ValueError(f"Generated Lean contains a placeholder at line {line}: {match[0].strip()[:240]}")
+    raise ExtractionError(f"Generated Lean contains a placeholder at line {line}: {match[0].strip()[:240]}")
   audit_generated(path, "DemoQuery.run", report_dir, cancel=cancel)
   return path
 
@@ -467,8 +467,8 @@ def audit_generated(path, entry, report_dir, *, cancel=None):
     raise ValueError(f"Lean did not report axiom dependencies for {entry}.")
   (report_dir / "report.json").write_text(json.dumps(
     {"entry_point": entry, "axioms": sorted(dependencies), "audit_log": log.name}, indent=2) + "\n")
-  if dependencies - ALLOWED_AXIOMS:
-    raise ValueError(f"{entry} depends on {', '.join(sorted(dependencies - ALLOWED_AXIOMS))}.")
+  if unexpected := dependencies - ALLOWED_AXIOMS:
+    raise ExtractionError(f"{entry} depends on {', '.join(sorted(unexpected))}.")
 
 
 def proof_workspace(query, crate, generated, workspace):
