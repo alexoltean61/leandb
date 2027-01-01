@@ -3,12 +3,12 @@ from dataclasses import dataclass
 import filecmp
 from functools import cache
 import hashlib
+from importlib import import_module
 import json
 import math
 import os
 from pathlib import Path
 import re
-import shutil
 from statistics import median
 import time
 
@@ -23,26 +23,6 @@ RUNS = 5
 BENCH_PROGRESS_PREFIX = "Benchmark: "
 JOB_DATA = Path(os.environ.get("DEMO_JOB_DATA", ROOT / "data/imdb/sf1")).resolve()
 TPCH_SCALE = float(os.environ.get("DEMO_TPCH_SCALE", ".01"))
-TITLE_YEAR = ("title", "titles", ("id", "production_year"))
-TITLE_IDS = ("title", "title_ids", ("id",))
-COMPANIES = ("movie_companies", "movie_companies", ("movie_id", "id"))
-CAST_PAIRS = ("cast_info", "cast_infos", ("movie_id", "id"))
-INFO = ("movie_info", "movie_infos", ("id", "movie_id", "info_type_id"))
-INFO_IDX = ("movie_info_idx", "movie_info_idxs", ("id", "movie_id", "info_type_id"))
-NATIVE_LAYOUTS = {
-  24: ((TITLE_IDS, "id"), (COMPANIES, "(movie_id, id)"),
-       (("cast_info", "cast_infos", ("id", "movie_id", "role_id")), "CastRow { id, movie_id, role_id }")),
-  30: ((TITLE_YEAR, "TitleRow { id, production_year }"),
-       (CAST_PAIRS, "(movie_id, id)"), (COMPANIES, "(movie_id, id)")),
-  46: ((TITLE_YEAR, "Title { id, production_year }"),
-       (INFO, "MovieInfo { id, movie_id, info_type_id }"),
-       (INFO_IDX, "MovieInfo { id, movie_id, info_type_id }"),
-       (("cast_info", "cast_infos", ("id", "movie_id")), "CastInfo { id, movie_id }")),
-  61: ((TITLE_IDS, "id"), (INFO, "MovieInfo { id, movie_id, info_type_id }"),
-       (INFO_IDX, "MovieInfo { id, movie_id, info_type_id }"),
-       (CAST_PAIRS, "(movie_id, id)"),
-       (("movie_keyword", "movie_keywords", ("movie_id", "id")), "(movie_id, id)")),
-}
 TPCH_TABLES = ("customer", "lineitem", "nation", "orders", "part", "partsupp", "region", "supplier")
 
 
@@ -53,16 +33,8 @@ class Query:
   sql: str
 
   @property
-  def native(self):
-    return self.benchmark == "joblight" and self.number in NATIVE_LAYOUTS
-
-  @property
-  def native_file(self):
-    return Path(f"src/joblight/impl/optimized/compact/q{self.number}.rs")
-
-  @property
-  def native_target(self):
-    return Path(f"VerifiedBespoke/Joblight/Optimized/Q{self.number}/CompactRow")
+  def proof_target(self):
+    return Path(f"VerifiedBespoke/Joblight/Demo/Q{self.number}/FullRow")
 
 
 @cache
@@ -86,7 +58,7 @@ def dataset_id(query):
       path = JOB_DATA / f"{table}.csv"
       metadata = path.stat()
       entries.append((str(path), metadata.st_size, metadata.st_mtime_ns))
-    identity = repr(entries)
+    identity = f"projected_cells:exclude_null_production_year:{entries!r}"
   payload = f"v3:{duckdb.__version__}:{RUNS}:{query.sql}:{identity}"
   return hashlib.sha256(payload.encode()).hexdigest()[:20]
 
@@ -104,24 +76,30 @@ def column_encoding(name, kind):
   raise ValueError(f"Unsupported input type {kind} for {name}.")
 
 
+def joblight_columns(query, schemas):
+  contracts = import_module("scripts.contract.gen-joblight-contracts")
+  referenced = contracts.referenced_columns(*contracts.catalog_query(query.sql))
+  columns = {}
+  for table, names in referenced.items():
+    schema = schemas[table]
+    if any(schema.get(name) != "INTEGER" for name in names):
+      raise ValueError(f"JOB-light expected integer columns for {table}: {sorted(names)}")
+    columns[table] = [(name, kind) for name, kind in schema.items() if name in names]
+  return columns
+
+
 def prepare(query, directory):
   """Materialize tables before timing and export identical columns for Rust."""
   directory.mkdir(parents=True, exist_ok=True)
   with duckdb.connect(":memory:", config={"threads": 1}) as db:
     if query.benchmark == "joblight":
-      tables = query_tables(query.sql)
       schemas = table_columns()
-      native = {table: fields for (table, _, fields), _ in NATIVE_LAYOUTS.get(query.number, ())}
-      for table in tables:
-        read = csv_select(JOB_DATA, table, schemas[table], exclude_null_production_year=False)
-        if query.native:
-          names = ", ".join(native[table])
-        else:
-          names = ", ".join(name for name, kind in schemas[table].items() if kind == "INTEGER")
-        sql = f"CREATE TABLE {table} AS SELECT {names} FROM ({read})"
-        if query.native:
-          sql += " WHERE " + " AND ".join(f"{field} IS NOT NULL" for field in native[table])
-        db.execute(sql)
+      projected = joblight_columns(query, schemas)
+      tables = list(projected)
+      for table, fields in projected.items():
+        read = csv_select(JOB_DATA, table, schemas[table])
+        names = ", ".join(name for name, _ in fields)
+        db.execute(f"CREATE TABLE {table} AS SELECT {names} FROM ({read})")
     else:
       if not math.isfinite(TPCH_SCALE) or TPCH_SCALE <= 0:
         raise ValueError("DEMO_TPCH_SCALE must be positive and finite.")
@@ -141,7 +119,7 @@ def prepare(query, directory):
     for table in tables:
       schema = [(row[0], row[1]) for row in db.execute(f"DESCRIBE {table}").fetchall()]
       columns[table] = schema
-      encodings = [column_encoding(name, kind) if not query.native else name for name, kind in schema]
+      encodings = [column_encoding(name, kind) for name, kind in schema]
       path = sql_string(directory / f"{table}.tsv")
       db.execute(f"COPY (SELECT {', '.join(encodings)} FROM {table}) TO {path} "
                  "(FORMAT CSV, DELIMITER '\t', HEADER false, NULL 'z')")
@@ -191,69 +169,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {{
 """
 
 
-def rust_scaffold(query):
-  if not query.native:
-    return ('use crate::{Cell, Db};\n\npub fn query(_db: &Db) -> Vec<Vec<Cell>> {\n'
-            '  todo!("Implement the selected query")\n}\n', "")
-  original = (ROOT / query.native_file).read_text()
-  abi = re.findall(r"(?m)^use crate::schema::[^;]+;|^pub struct \w+ \{\n[^}]+\}", original)
-  signature = re.search(rf"(?m)^pub fn q{query.number}_compact\([^\n]+\) -> Vec<(\w+)>", original)
-  if not abi or signature is None:
-    raise ValueError(f"Could not read the fixed compact Rust interface for Q{query.number}.")
-  schema = (ROOT / "src/joblight/impl/schema.rs").read_text()
-  row = re.search(rf"(?m)^pub struct {signature[1]} \{{\n[^}}]+\}}", schema)
-  if row is None:
-    raise ValueError(f"Could not read the result row {signature[1]} for Q{query.number}.")
-  stub = signature[0] + ' {\n  todo!("Implement the selected query")\n}'
-  return "\n\n".join([*abi, stub]) + "\n", re.sub(r"(?m)^    ", "  ", row[0]) + "\n"
+def rust_scaffold():
+  return ('use crate::{Cell, Db};\n\npub fn query(_db: &Db) -> Vec<Vec<Cell>> {\n'
+          '  todo!("Implement the selected query")\n}\n')
 
 
-def setup_crate(query, columns, root):
-  stub, row = rust_scaffold(query)
-  if query.native:
-    (root / "src/joblight/impl").mkdir(parents=True)
-    (root / "src/main.rs").touch()
-    shutil.copyfile(ROOT / "Cargo.toml", root / "Cargo.toml")
-    shutil.copyfile(ROOT / "Cargo.lock", root / "Cargo.lock")
-    write_harness(query, columns, root, row)
-    path = root / query.native_file
-    compact = path.parent
-    optimized = compact.parent
-    implementation = optimized.parent
-    compact.mkdir(parents=True)
-    (implementation / "lib.rs").write_text("pub mod schema;\npub mod optimized;\n")
-    (implementation / "schema.rs").write_text(row)
-    (optimized / "mod.rs").write_text("pub mod compact;\n")
-    (compact / "mod.rs").write_text(f"pub mod q{query.number};\n")
-    path.write_text(stub)
-    return path
+def setup_crate(columns, root):
   (root / "src").mkdir(parents=True)
-  (root / "Cargo.toml").write_text('[package]\nname = "demo_query"\nversion = "0.1.0"\nedition = "2024"\n')
+  (root / "Cargo.toml").write_text('[package]\nname = "demo_query"\nversion = "0.1.0"\nedition = "2024"\n'
+                                  '\n[profile.release]\noverflow-checks = true\n')
   (root / "src/lib.rs").write_text(generic_source(columns))
-  write_harness(query, columns, root)
+  write_harness(columns, root)
   path = root / "src/candidate.rs"
-  path.write_text(stub)
+  path.write_text(rust_scaffold())
   return path
 
 
-def write_harness(query, columns, root, result_row=""):
-  if query.native:
-    if not result_row:
-      _, result_row = rust_scaffold(query)
-    output_fields = re.findall(r"(?m)^\s*pub (\w+): i32,", result_row)
-    if not output_fields:
-      raise ValueError("The compact result row has no projected ID fields.")
-    fields = "\n".join(f'    {field}: load(&root, "{table}", |[{", ".join(names)}]| {row})?,'
-                       for (table, field, names), row in NATIVE_LAYOUTS[query.number])
-    path = root / "src/bin/demo_query.rs"
-    output_format = '"' + r"\t".join(["{}"] * len(output_fields)) + '"'
-    source = ((RUST_HARNESSES / "native.rs.in").read_text().replace("{QUERY}", str(query.number))
-              .replace("{FIELDS}", fields).replace("{OUTPUT_FORMAT}", output_format)
-              .replace("{OUTPUT_FIELDS}", ", ".join(f"row.{field}" for field in output_fields)))
-  else:
-    path = root / "src/main.rs"
-    source = generic_harness(columns)
-  path.parent.mkdir(parents=True, exist_ok=True)
+def write_harness(columns, root):
+  path = root / "src/main.rs"
+  source = generic_harness(columns)
   if not path.is_file() or path.read_text() != source:
     path.write_text(source)
 
@@ -264,9 +198,7 @@ def tsv_scan(path, columns):
           "header = false, delim = '\t', nullstr = 'z', quote = '', escape = '')")
 
 
-def decode_column(name, kind, *, encoded):
-  if not encoded:
-    return f"CAST({name} AS {kind})"
+def decode_column(name, kind):
   value = f"substr({name}, 2)"
   if kind == "VARCHAR":
     return f"decode(unhex({value}))"
@@ -285,7 +217,7 @@ def compare_projected_rows(query, columns, dataset, rust_rows, work):
   with duckdb.connect(":memory:", config={"threads": 1, "temp_directory": str(work / "spill")}) as db:
     for table, schema in columns.items():
       scan = tsv_scan(dataset / f"{table}.tsv", [(name, "VARCHAR") for name, _ in schema])
-      projection = ", ".join(f"{decode_column(name, kind, encoded=not query.native)} AS {name}"
+      projection = ", ".join(f"{decode_column(name, kind)} AS {name}"
                              for name, kind in schema)
       db.execute(f"CREATE VIEW {table} AS SELECT {projection} FROM {scan}")
     projected = db.sql(sql)

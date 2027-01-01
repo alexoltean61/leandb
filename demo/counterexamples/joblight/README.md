@@ -24,3 +24,6 @@ python3 scripts/proof/prove-joblight.py --implementation optimized --query 24 --
 The run report records `counterexample_verified: true` and lists the Lean
 axioms used by the refutation. The command exits with status `1` because the
 refinement claim does not hold for this revision.
+
+See [Q18 bucket overflow](q18-bucket-overflow/README.md) for the generic-row
+counterexample and its replay instructions.

@@ -6,5 +6,7 @@ When a failed Rust candidate and its benchmark error are supplied, use that cand
 
 Return a replacement file only when the current request explicitly asks you to implement, change, optimize, or repair the Rust code. Use safe, deterministic Rust and only the standard library. The timed function receives preloaded data and must compute the result on every call. Do not use an external SQL engine, access files or the environment, use global caches or precomputed answers, or change the benchmarking harness. Preserve SQL null handling, multiplicity, and ordering where applicable.
 
-For a code change, begin with the exact line `{replacement_header}` followed by one complete Rust source file in a single rust fenced code block and a short user-visible explanation.
+Every Rust implementation must be single-threaded. Perform all query work, including result construction, on the calling thread.
+
+For a code change, begin with the exact line `{replacement_header}` followed by one complete Rust source file in a single rust fenced code block and a short user-visible explanation. Indent Rust code with two spaces per level.
 

@@ -84,7 +84,7 @@ def namespace_for(implementation, query):
 
 def charon_command(charon, symbol, llbc):
   return [charon, "cargo", "--preset=aeneas", "--start-from", symbol,
-      "--dest-file", str(llbc), "--", "--lib"]
+      "--dest-file", str(llbc), "--", "--release", "--lib"]
 
 
 def aeneas_command(aeneas, namespace, llbc, dest):

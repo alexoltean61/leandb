@@ -14,6 +14,9 @@ and `optimized`. The optimized implementation supports Q24, Q30, Q46, and Q61.
 cargo run --release --manifest-path e2e/Cargo.toml -- --implementation optimized --queries 24,30,46
 ```
 
+The Rust benchmarks and JOB-light extraction both use the release profile
+with integer overflow checks enabled.
+
 Each Rust query loads and releases its own inputs. Optimized and hash-join runs use
 row types containing only the fields the query reads. The JSON report records
 `input_layout` for these runs and a separate load time for every query.

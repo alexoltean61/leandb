@@ -61,7 +61,8 @@ opening a new session.
 
 1. Pick JOBlight or TPC-H, then choose a query. The SQL editor shows the
    benchmark's fixed statement. JOBlight uses the tuple-returning workload
-   used by the repository's DuckDB comparison.
+   used by the repository's DuckDB comparison. The demo loads only the columns
+   used by the selected JOBlight query.
 2. Ask the Foundry agent to write the first Rust implementation, then use chat
    to optimize it. To reuse an existing query implementation, drop its `.rs`
    file into the **Verification** header or select **Import Rust** there. The demo
@@ -79,9 +80,10 @@ opening a new session.
 4. After extraction passes, you can select **Check DuckDB result** to compare
    sorted projected ID rows from Rust and DuckDB using the same input data.
    A **✅ Match** includes duplicate counts.
-5. For JOBlight Q24, Q30, Q46, and Q61, select **Prepare proof inputs** after
-   extraction passes. Lean checks the fixed specification and contract against
-   the stored extraction. Review `Spec.lean` and `Contract.lean` in the panel,
+5. For JOBlight, select **Prepare proof inputs** after extraction passes.
+   The demo generates the specification and contract from the SQL and loader
+   schema for all 70 queries. Lean checks the inputs against the stored extraction.
+   Review `Spec.lean` and `Contract.lean` in the panel,
    then select **Start proof**. The launcher builds and checks the stored
    `Generated.lean` before starting Codex with the same Azure AI Foundry endpoint
    and key as demo chat.
@@ -92,6 +94,8 @@ opening a new session.
 
 Both engines warm up once and report the median of five single-threaded,
 in-memory executions. Rust compilation and data loading are outside the timer.
+Rust timing and extraction use the release profile with integer overflow checks
+enabled. The leaderboard uses timings from that profile.
 Each Rust query call has a 30-second limit, including the warm-up.
 The DuckDB comparison runs outside the timer. A measured Rust revision enters
 the leaderboard once its Lean correctness proof passes.

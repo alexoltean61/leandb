@@ -25,6 +25,7 @@ class Revision:
   root: Path
   source: Path
   time: float | None = None
+  diff: str = ""
   extraction: str = "unchecked"
   diagnostics: str = ""
   generated: Path | None = None
@@ -50,11 +51,14 @@ class Session:
   stage: str = ""
   baseline: float | None = None
   previous: float | None = None
-  diff: str = ""
   cancel: threading.Event | None = None
   rust_imported: bool = False
   model: str = engine.MODEL
   effort: str = engine.EFFORT
+
+  @property
+  def leaderboard_dataset(self):
+    return f"release-overflow-checks:{self.data_id}"
 
   def message(self, who, text, *, verification=False):
     with self.lock:
@@ -83,7 +87,7 @@ def open_database():
 def publish_verified_timing(session, revision):
   with open_database() as db:
     db.execute("INSERT OR REPLACE INTO timings VALUES (?, ?, ?, ?, ?, 1)",
-               (session.data_id, session.id, revision.root.name, session.name, revision.time))
+               (session.leaderboard_dataset, session.id, revision.root.name, session.name, revision.time))
 
 
 def leaderboard(session):
@@ -94,7 +98,7 @@ def leaderboard(session):
           PARTITION BY session ORDER BY elapsed, revision
         ) AS place FROM timings WHERE dataset = ? AND proved = 1
       ) WHERE place = 1 ORDER BY elapsed, name LIMIT 10
-    """, (session.data_id,)).fetchall()
+    """, (session.leaderboard_dataset,)).fetchall()
   return [{"name": name, "milliseconds": elapsed, "proved": True} for name, elapsed in rows]
 
 
@@ -135,7 +139,7 @@ def preview_files(session):
     files["Generated.lean"] = revision.generated
   if revision and revision.proof_workspace:
     workspace = revision.proof_workspace
-    target = workspace / "lean" / session.query.native_target
+    target = workspace / "lean" / session.query.proof_target
     for name in ("Spec.lean", "Contract.lean"):
       path = target / name
       if path.is_file() and path.resolve() == path:
@@ -174,13 +178,14 @@ def snapshot(session):
       "current": revision.time if revision else None,
       "rustImported": session.rust_imported,
       "leaderboard": leaderboard(session), "messages": session.messages[:],
-      "busy": session.busy, "stage": session.stage, "diff": session.diff,
+      "busy": session.busy, "stage": session.stage, "diff": revision.diff if revision else "",
+      "repairDiff": session.pending.diff if session.pending else "",
       "canStop": session.cancel is not None and not session.cancel.is_set(),
       "extraction": revision.extraction if revision else "unchecked",
       "resultCheck": checked.result_check if checked else "unchecked",
       "resultCheckAvailable": bool(checked and checked.extraction == "passed"),
       "repairReady": session.pending is not None,
-      "proof": revision.proof if revision else "unproved", "proofAvailable": session.query.native,
+      "proof": revision.proof if revision else "unproved", "proofAvailable": session.query.benchmark == "joblight",
       "proofPrepared": bool(revision and revision.proof_prepared),
       "files": sorted(files), "correctnessLines": correctness_lines,
     }

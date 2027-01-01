@@ -117,6 +117,25 @@ function renderMessages(messages) {
   container.scrollTop = container.scrollHeight;
 }
 
+function renderRustFile(session) {
+  const name = session?.files.find((file) => file.endsWith(".rs"));
+  byId("chat-files").hidden = !name;
+  if (!name) return;
+  byId("chat-rust-name").textContent = name;
+  const diff = session.repairReady && session.repairDiff == null ? "" : session.diff;
+  byId("rust-changes").hidden = !diff;
+  if (!diff) return;
+  let added = 0;
+  let removed = 0;
+  for (const [index, line] of diff.split("\n").entries()) {
+    const kind = diffLineKind(line, index);
+    if (kind === "add") added++;
+    if (kind === "remove") removed++;
+  }
+  byId("lines-added").textContent = `+${added.toLocaleString()}`;
+  byId("lines-removed").textContent = `−${removed.toLocaleString()}`;
+}
+
 function status(id, text, kind) {
   const node = byId(id);
   node.textContent = text;
@@ -154,7 +173,7 @@ function renderVerification(session, blocked) {
   byId("duckdb-tab-check").hidden = comparing || result !== "matched";
   byId("proof-tab-check").hidden = proof !== "verified";
   byId("proof-tab").classList.toggle("has-counterexample", proof === "counterexample");
-  status("proof-status", proof === "verified" ? "✅ Verified" : proof === "running" ? "Running"
+  status("proof-status", available === false ? "Unavailable" : proof === "verified" ? "✅ Verified" : proof === "running" ? "Running"
     : proof === "counterexample" ? "Counterexample" : proof === "failed" ? "Failed" : "Unproved",
   proof === "running" ? "running" : proof === "verified" ? "good" :
     proof === "failed" || proof === "counterexample" ? "bad" : "");
@@ -175,7 +194,9 @@ function renderVerification(session, blocked) {
   byId("prove").hidden = !prepared;
   byId("prove").disabled = blocked || Boolean(state.budget?.exhausted) || !available || !prepared
     || extraction !== "passed" || proof === "verified";
-  byId("proof-note").textContent = available ? "" : "Proof contracts are available for JOBlight Q24, Q30, Q46, and Q61.";
+  byId("proof-note").textContent = available === false
+    ? "The demo supports Lean proof setup for JOB-light."
+    : "";
   renderProofFiles(session);
 }
 
@@ -213,7 +234,6 @@ function renderProofFiles(session) {
   const all = session?.files ?? [];
   const rust = all.find((name) => name.endsWith(".rs"));
   const generated = all.find((name) => name === "Generated.lean");
-  renderSingleFile("rust-files", rust);
   renderSingleFile("extraction-files", generated);
   const names = all.filter((name) => name !== rust && name !== generated);
   const auxPrefix = "Auxs/";
@@ -303,8 +323,8 @@ function render() {
   const stage = byId("stage");
   stage.textContent = state.loading ? "Opening query…" : session?.stage ?? "";
   stage.hidden = !stage.textContent;
-  byId("changes").hidden = !session?.diff || session.extraction === "passed" || session.repairReady;
   renderChart(session);
+  renderRustFile(session);
   renderMessages(session?.messages ?? []);
   renderVerification(session, blocked);
   renderLeaderboard(session?.leaderboard ?? []);
@@ -381,6 +401,13 @@ function highlightLean(source) {
   return result;
 }
 
+function diffLineKind(line, index) {
+  if (index < 2) return "";
+  if (line.startsWith("+")) return "add";
+  if (line.startsWith("-")) return "remove";
+  return line.startsWith("@@") ? "hunk" : "";
+}
+
 function paintArtifact(title, source, {diff = false, repair = false} = {}) {
   byId("artifact-title").textContent = title;
   byId("apply").hidden = !repair;
@@ -392,11 +419,8 @@ function paintArtifact(title, source, {diff = false, repair = false} = {}) {
     body.replaceChildren(highlightLean(source));
   } else {
     const lines = document.createDocumentFragment();
-    for (const line of source.split("\n")) {
-      const kind = !diff ? "" : line.startsWith("@@") ? "hunk"
-        : line.startsWith("+") && !line.startsWith("+++") ? "add"
-        : line.startsWith("-") && !line.startsWith("---") ? "remove" : "";
-      lines.append(element("span", line || " ", kind));
+    for (const [index, line] of source.split("\n").entries()) {
+      lines.append(element("span", line || " ", diff ? diffLineKind(line, index) : ""));
     }
     body.replaceChildren(lines);
   }
@@ -536,16 +560,16 @@ byId("chat").addEventListener("submit", async (event) => {
 });
 ["extract", "repair", "check-result", "prepare-proof", "prove"].forEach((id) => byId(id).addEventListener("click", () => action(id)));
 byId("review-repair").addEventListener("click", () => {
+  const session = state.session;
   state.openFile = null;
-  paintArtifact("Proposed repair", state.session.diff, {diff: true, repair: true});
+  paintArtifact("Proposed repair", session.repairDiff ?? session.diff ?? "", {diff: true, repair: true});
 });
 byId("apply").addEventListener("click", () => {
   dialog.close();
   action("apply");
 });
-byId("view-diff").addEventListener("click", () => {
-  state.openFile = null;
-  paintArtifact("Rust revision diff", state.session.diff, {diff: true});
+byId("chat-rust-file").addEventListener("click", () => {
+  openFile(byId("chat-rust-name").textContent).catch((error) => showError(error.message));
 });
 dialog.addEventListener("close", () => { state.openFile = null; });
 

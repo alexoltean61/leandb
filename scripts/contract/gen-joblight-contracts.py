@@ -19,6 +19,7 @@ IMPLEMENTATIONS = {
 SORTS = {"Std.I32": "int", "String": "string"}
 CATALOG_HEADER = f"-- Generated from {SQL_SOURCE} by the JOB-light proof launcher."
 COMPACT_CATALOG_HEADER = f"-- Generated from {SQL_SOURCE} and the extracted compact schema."
+GENERIC_CATALOG_HEADER = f"-- Generated from {SQL_SOURCE} and the demo's integer column layout."
 IDENT = r"[a-z_][a-z0-9_]*"
 COLUMN = rf"{IDENT}\.{IDENT}"
 CATALOG_QUERY = re.compile(r"SELECT\s+(.+?)\s+FROM\s+(.+?)\s+WHERE\s+(.+?)\s*;", re.I)
@@ -52,6 +53,18 @@ def catalog_query(sql):
     left, op, right = predicate.groups()
     predicates.append((left.lower(), op, right.lower()))
   return projection, tables, predicates
+
+
+def referenced_columns(projection, tables, predicates):
+  columns = {table: set() for table in tables.values()}
+  operands = set(projection)
+  operands.update(operand for left, _, right in predicates for operand in (left, right) if "." in operand)
+  for operand in operands:
+    alias, column = operand.split(".")
+    if alias not in tables:
+      raise ValueError(f"unknown SQL table alias {alias}")
+    columns[tables[alias]].add(column)
+  return columns
 
 
 def extracted_records(source, entry):
@@ -342,5 +355,160 @@ def expectedHyp (db : {db_type_name}) : Prop :=
   InputCapacity db ∧ AnswerCapacity db
 
 end {spec_namespace}.ProofContract
+"""
+  return spec, contract
+
+
+def generic_capacity(tables, predicates, positions):
+  """Count SQL bag answers for the title-centered JOB-light joins."""
+  title = next(alias for alias, name in tables.items() if name == "title")
+  leaves = [alias for alias in tables if alias != title]
+  expected = {frozenset((f"{title}.id", f"{alias}.movie_id")) for alias in leaves}
+  joins = set()
+  filters = {alias: [] for alias in tables}
+  for left, op, right in predicates:
+    alias, column = left.split(".")
+    if "." in right:
+      if op != "=":
+        raise ValueError("generic answer capacity requires equality joins")
+      joins.add(frozenset((left, right)))
+    else:
+      row = "titleRow" if alias == title else "row"
+      slot = positions[tables[alias]][column]
+      filters[alias].append(f"(intAt cellInt {row}.val {slot}).any (fun value => decide (value {op} ({right})))")
+  if joins != expected:
+    raise ValueError("generic answer capacity requires joins from title.id to each movie_id")
+  products = []
+  for alias in leaves:
+    table = tables[alias]
+    slot = positions[table]["movie_id"]
+    conditions = " && ".join([f"(intAt cellInt row.val {slot} == some key)", *filters[alias]])
+    products.append(f"(db.{table}.val.filter fun row => {conditions}).length")
+  count = " *\n        ".join(products) or "1"
+  if filters[title]:
+    conditions = " && ".join(filters[title])
+    count = f"if {conditions} then\n        {count}\n      else 0"
+  return f"""def answerCount (db : DemoQuery.Db) : Nat :=
+  (db.title.val.map fun titleRow =>
+    match intAt cellInt titleRow.val {positions['title']['id']} with
+    | none => 0
+    | some key =>
+      {count}).sum
+"""
+
+
+def render_generic_catalog(query, lean_module, sql, source, columns):
+  projection, tables, predicates = catalog_query(sql)
+  if not re.search(r"(?m)^namespace DemoQuery$", source) or not re.search(
+      r"(?m)^def run\s+\(\w+\s*:\s*Db\)\s*:\s*Result\s*\(alloc\.vec\.Vec\s*"
+      r"\(alloc\.vec\.Vec\s+Cell\)\)\s*:=", source):
+    raise ValueError("expected an extracted DemoQuery.run with the generic cell interface")
+  db = re.search(r"(?m)^structure Db where\n((?:  \w+ : [^\n]+\n)+)", source)
+  expected_fields = {table: "alloc.vec.Vec (alloc.vec.Vec Cell)" for table in tables.values()}
+  if not db or dict(re.findall(r"(?m)^  (\w+) : (.+)$", db[1])) != expected_fields:
+    raise ValueError("the extracted database fields disagree with the JOB-light SQL tables")
+  if set(columns) != set(expected_fields):
+    raise ValueError("the loader schema disagrees with the JOB-light SQL tables")
+
+  referenced = referenced_columns(projection, tables, predicates)
+  positions, fields = {}, {}
+  relation_fields, abstractions, valid_tables = [], [], []
+  for table in tables.values():
+    positions[table] = {name: index for index, (name, _) in enumerate(columns[table])}
+    if len(positions[table]) != len(columns[table]) or any(kind != "INTEGER" for _, kind in columns[table]):
+      raise ValueError(f"expected distinct integer columns for {table}")
+    if "id" not in positions[table]:
+      raise ValueError(f"missing the required {table}.id column")
+    fields[table] = {name: "Std.I32" for name in positions[table] if name in referenced[table]}
+    attrs = ", ".join(f'⟨"{name}", .integer⟩' for name in fields[table])
+    relation_fields.append(f"    | .{table} => [{attrs}]")
+    indexes = ", ".join(str(positions[table][name]) for name in fields[table])
+    abstractions.append(f"    | .{table} => (db.{table}.val.filterMap fun row => project cellInt row.val [{indexes}]).toFinset")
+    valid_tables.append(f"validTable {len(columns[table])} {positions[table]['id']} db.{table}")
+  if any(name.rsplit(".", 1)[1] != "id" for name in projection):
+    raise ValueError("generic proof setup requires a projection of non-null primary keys")
+  if "title" not in positions:
+    raise ValueError("generic proof setup requires a title-centered join")
+  selected, formula = sql_formula(projection, tables, predicates, fields)
+  relations = "\n".join(f"  | {name}" for name in tables.values())
+  relation_fields = "\n".join(relation_fields)
+  abstractions = "\n".join(abstractions)
+  validity = " ∧\n  ".join(valid_tables)
+  capacity = generic_capacity(tables, predicates, positions)
+  namespace = f"JoblightDemoQ{query}"
+  fol = f"q{query}_fol"
+  spec = f"""{GENERIC_CATALOG_HEADER}
+import VerifiedBespoke.GenericRows
+import {lean_module}.Generated
+
+open Aeneas Aeneas.Std VerifiedBespoke.GenericRows
+
+namespace {namespace}
+
+inductive Rel where
+{relations}
+deriving DecidableEq, Fintype
+
+scoped instance : Schema where
+  Rel := Rel
+  attrs
+{relation_fields}
+
+scoped instance : HasSorts Rel where
+  sorts R := Schema.sorts R
+
+def {fol} : Query :=
+  {{{{ ({selected}) |
+    {formula} }}}}
+
+def cellInt : DemoQuery.Cell → Option Int
+  | .Int value => some value.val
+  | _ => none
+
+/-- A NULL in a join or filter column cannot satisfy its SQL comparison. -/
+instance : DBAbs DemoQuery.Db where
+  abs db := Database.mk fun
+{abstractions}
+
+def validCell : DemoQuery.Cell → Prop
+  | .Null => True
+  | .Int value => -(2 ^ 31 : Int) ≤ value.val ∧ value.val < (2 ^ 31 : Int)
+  | _ => False
+
+def validTable (width idColumn : Nat) (table : alloc.vec.Vec (alloc.vec.Vec DemoQuery.Cell)) : Prop :=
+  table.val.length < Usize.max ∧
+    ∀ row ∈ table.val, row.val.length = width ∧
+      (∀ cell ∈ row.val, validCell cell) ∧ (intAt cellInt row.val idColumn).isSome = true
+
+def wellFormed (db : DemoQuery.Db) : Prop :=
+  {validity}
+
+{capacity}
+instance : RecordAbs (DBTuple (sorts {fol})) {fol} where
+  abs := id
+
+/-- Accept the actual Rust result only if every row decodes at the SQL projection's arity. -/
+def checkedRun (db : DemoQuery.Db) : Result (alloc.vec.Vec (DBTuple (sorts {fol}))) := do
+  let rows ← DemoQuery.run db
+  decodeOutput cellInt (List.range {len(projection)}) rows
+
+end {namespace}
+"""
+  contract = f"""{GENERIC_CATALOG_HEADER}
+import VerifiedBespoke.Correctness
+import {lean_module}.Spec
+
+-- Proof solution: {namespace}.q{query}_solution
+open Aeneas Aeneas.Std {namespace}
+open scoped {namespace}
+
+namespace {namespace}.ProofContract
+
+abbrev ExpectedSolution := CorrectnessSolution checkedRun {fol}
+
+def expectedHyp (db : DemoQuery.Db) : Prop :=
+  wellFormed db ∧ answerCount db ≤ Usize.max
+
+end {namespace}.ProofContract
 """
   return spec, contract

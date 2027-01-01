@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>LeanDB: Verifying Synthesized Query Engines With Lean</title>
+  <title>LeanDB</title>
   <link rel="stylesheet" href="/css/style.css">
   <link rel="stylesheet" href="/css/branding.css">
   <script src="/app.js" defer></script>
@@ -13,7 +13,7 @@
     <div class="identity">
       <div class="identity-title">
         <span class="mark" aria-hidden="true">❐</span>
-        <strong>LeanDB: Verifying Synthesized Query Engines With Lean</strong>
+        <strong>LeanDB</strong>
       </div>
       <div class="university-logos">
         <img class="unibuc-logo" src="/icons/unibuc-logo.jpg" alt="University of Bucharest" width="877" height="673">
@@ -61,9 +61,24 @@
             <span id="model-budget" class="muted model-budget" hidden></span>
           </div>
         </div>
-        <div id="stage" class="stage" role="status" hidden></div>
-        <div id="messages" class="messages" aria-live="polite"></div>
-        <div id="changes" class="changes" hidden><button type="button" class="quiet" id="view-diff">View Rust diff</button></div>
+        <div class="chat-body">
+          <div class="chat-conversation">
+            <div id="stage" class="stage" role="status" hidden></div>
+            <div id="messages" class="messages" aria-live="polite"></div>
+          </div>
+          <aside id="chat-files" class="chat-files" aria-labelledby="chat-files-title" hidden>
+            <h3 id="chat-files-title">Rust file</h3>
+            <div class="chat-file">
+              <button type="button" class="quiet" id="chat-rust-file" aria-haspopup="dialog">
+                <span id="chat-rust-name"></span><span class="file-arrow" aria-hidden="true"></span>
+              </button>
+              <span id="rust-changes" hidden>
+                <span id="lines-added"></span><span class="sr-only"> lines added, </span>
+                <span id="lines-removed"></span><span class="sr-only"> lines removed</span>
+              </span>
+            </div>
+          </aside>
+        </div>
         <form id="chat" class="composer">
           <label for="prompt" class="sr-only">Chat prompt</label>
           <textarea id="prompt" rows="2" maxlength="8000" placeholder="Ask about the query or request a Rust implementation…"></textarea>
@@ -79,7 +94,6 @@
           <div class="section-head rust-import" id="rust-import">
             <h2 id="verification-title">Verification</h2>
             <div class="verification-rust">
-              <ul id="rust-files" class="files" aria-label="Active Rust source"></ul>
               <input type="file" id="rust-upload" accept=".rs" hidden>
               <button type="button" class="quiet" id="choose-rust" title="Drop a .rs file here or browse" disabled>Import Rust</button>
             </div>

@@ -32,7 +32,7 @@ def benchmark_data(session, cancel=None):
 
 def create_revision(session, columns):
   root = session.root / "revisions" / uuid4().hex
-  source = setup_crate(session.query, columns, root)
+  source = setup_crate(columns, root)
   return sessions.Revision(root, source)
 
 
@@ -55,8 +55,7 @@ def check_extraction(session, revision, *, cancel=None):
       revision.proof_prepared = False
     revision.result_check = "unchecked"
   if session.query.benchmark == "joblight":
-    layout = "optimized/compact" if session.query.native else "demo"
-    report = (session.root / "results/extraction/joblight" / layout
+    report = (session.root / "results/extraction/joblight/demo"
               / f"q{session.query.number}" / revision.root.name)
   else:
     report = revision.root / "extraction-report"
@@ -65,7 +64,7 @@ def check_extraction(session, revision, *, cancel=None):
   shutil.rmtree(output, ignore_errors=True)
   revision.generated = None
   try:
-    revision.generated = engine.extract(session.query, revision.root, output, report, cancel=cancel)
+    revision.generated = engine.extract(revision.root, output, report, cancel=cancel)
   except (OSError, ValueError, TimeoutError) as error:
     revision.extraction = "failed"
     revision.diagnostics = str(error)
@@ -97,7 +96,6 @@ def check_duckdb_result(session, revision):
 def process(session, action, prompt, *, repair_context=False):
   cancel = session.cancel
   model, effort = session.model, session.effort
-  previous_diff = session.diff
   previous_pending = session.pending
   verification = repair_context or action in ("extract", "check-result", "prepare-proof", "prove")
 
@@ -114,12 +112,13 @@ def process(session, action, prompt, *, repair_context=False):
     if action == "import-rust":
       revision = create_revision(session, columns)
       revision.source.write_text(prompt, encoding="utf-8")
+      if old := session.current:
+        revision.diff = engine.source_diff(old.source.read_text(), revision.source.read_text(), revision.source.name)
       revision.time = measure_candidate(session, revision, data, cancel)
       with session.lock:
         engine.check_cancelled(cancel)
         sessions.activate(session, revision)
         session.rust_imported = True
-        session.diff = ""
         session.cancel = None
         session.message("system", f"Imported {revision.source.name}. Rust median {revision.time:.3f} ms across five runs.")
       return
@@ -131,8 +130,7 @@ def process(session, action, prompt, *, repair_context=False):
         history = "\n".join(f"{m['role']}: {m['text'][:1800]}" for m in messages[-8:])
         if action == "repair":
           session.pending = None
-      stub, row = rust_scaffold(session.query)
-      before = old.source.read_text() if old else stub
+      before = old.source.read_text() if old else rust_scaffold()
       benchmark_metrics = {"duckdb_median_ms": session.baseline, "previous_rust_median_ms": session.previous}
       if old:
         benchmark_metrics["active_rust"] = {**rust_metrics(old.root / "logs/rust-run.log"), "median_ms": old.time}
@@ -144,7 +142,7 @@ def process(session, action, prompt, *, repair_context=False):
       session.step("Waiting for a reply…")
       sessions.BUDGET.check(session.id)
       after, reply = engine.model_turn(session.query, columns, before, history, prompt,
-                                       diagnostics, result_row=row, cancel=cancel,
+                                       diagnostics, cancel=cancel,
                                        repair_context=repair_context, benchmark_failure=failed_benchmark,
                                        benchmark_metrics=benchmark_metrics, model=model, effort=effort, on_usage=record_usage)
       if after is None:
@@ -168,7 +166,7 @@ def process(session, action, prompt, *, repair_context=False):
           revised, reply = engine.model_turn(
             session.query, columns, after, history,
             engine.read_prompt("revise-repair"), diagnostics,
-            result_row=row, repair_context=True, benchmark_metrics=benchmark_metrics,
+            repair_context=True, benchmark_metrics=benchmark_metrics,
             model=model, effort=effort, on_usage=record_usage, cancel=cancel)
           if revised is None or revised in (before, after):
             raise ValueError(f"Foundry did not return a new Rust repair.\n{diagnostics}")
@@ -177,9 +175,10 @@ def process(session, action, prompt, *, repair_context=False):
           revision = create_revision(session, columns)
           revision.source.write_text(after)
           check_extraction(session, revision, cancel=cancel)
+      if old is not None:
+        revision.diff = engine.source_diff(before, after, revision.source.name)
       with session.lock:
         engine.check_cancelled(cancel)
-        session.diff = engine.source_diff(before, after, revision.source.name)
         if reply:
           session.message("assistant", reply, verification=verification)
       revision.time = measure_candidate(session, revision, data, cancel, remember_failure=action != "repair")
@@ -248,7 +247,6 @@ def process(session, action, prompt, *, repair_context=False):
   finally:
     with session.lock:
       if cancel is not None and cancel.is_set():
-        session.diff = previous_diff
         session.pending = previous_pending
         session.message("system", "Stopped.")
       session.cancel = None
@@ -294,7 +292,7 @@ def submit(session, action, prompt=""):
       if checked is None or checked.extraction != "passed":
         raise ValueError("Pass the Aeneas extraction check first.")
     if action in ("prepare-proof", "prove") and (
-        not session.query.native or revision.extraction != "passed" or not revision.generated):
+        session.query.benchmark != "joblight" or revision.extraction != "passed" or not revision.generated):
       raise ValueError("Proof requires a successful extraction and its trusted contract.")
     if action == "prepare-proof" and revision.proof_prepared:
       return

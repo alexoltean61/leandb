@@ -1,6 +1,8 @@
 """Run model turns, sandboxed native builds, extraction, and isolated proofs."""
 from contextlib import contextmanager
 import difflib
+from importlib import import_module
+from io import StringIO
 from itertools import islice
 import json
 import os
@@ -16,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 
-from .bench import DEMO, ROOT
+from .bench import DEMO, ROOT, joblight_columns, table_columns
 from .budget import load_settings, responses_usage
 
 DEFAULT_ENDPOINT = "https://data-systems-codex.services.ai.azure.com/openai/v1"
@@ -45,6 +47,7 @@ RUST_QUEUE_TIMEOUT = 30
 RUST_BUILD_TIMEOUT = 60
 RUST_RUN_TIMEOUT = 30
 RUST_SETUP_CLEANUP_TIMEOUT = 120
+RESULT_CHECK_FILE_LIMIT_MIB = 8192
 
 
 def supported_efforts(model):
@@ -139,23 +142,18 @@ def cancellable_foundry_request(body, cancel):
   return json.loads(output)
 
 
-def model_turn(query, columns, source, history, request, diagnostics="", *, result_row="",
+def model_turn(query, columns, source, history, request, diagnostics="", *,
                repair_context=False, benchmark_failure=None, benchmark_metrics=None,
                model=MODEL, effort=EFFORT, on_usage=None, cancel=None):
   replacement_header = "Replace the Rust file."
-  if query.native:
-    abi = read_prompt("joblight").format(query_number=query.number)
-  else:
-    schema = "\n".join(f"db.{table}: " + ", ".join(f"{n} {t}" for n, t in fields)
-                       for table, fields in columns.items())
-    abi = read_prompt("generic").format(schema=schema)
+  schema = "\n".join(f"db.{table}: " + ", ".join(f"{n} {t}" for n, t in fields)
+                     for table, fields in columns.items())
+  abi = read_prompt("generic").format(schema=schema)
   common = read_prompt("instructions").format(replacement_header=replacement_header)
   instructions = f"{common}\n\n{abi}"
   benchmark = "JOBlight" if query.benchmark == "joblight" else "TPC-H"
   context = (f"Selected query: {benchmark} Q{query.number}\n\nSQL:\n{query.sql}"
              f"\n\nCurrent source:\n{source}\n\nRecent chat:\n{history}")
-  if result_row:
-    context += f"\n\nResult row definition from crate::schema:\n{result_row}"
   if benchmark_metrics:
     context += f"\n\nRecorded benchmark metrics (null means unavailable):\n{json.dumps(benchmark_metrics, indent=2)}"
   if benchmark_failure:
@@ -192,8 +190,9 @@ def model_turn(query, columns, source, history, request, diagnostics="", *, resu
 
 
 def source_diff(before, after, name):
-  return "".join(difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
-                                     f"a/{name}", f"b/{name}"))
+  lines = difflib.unified_diff(StringIO(before).readlines(), StringIO(after).readlines(),
+                               f"a/{name}", f"b/{name}")
+  return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in lines)
 
 
 def sandbox(work, argv, *, readonly=False, data=None, extra=(), charon=False, cwd=None, output=None,
@@ -274,14 +273,14 @@ def extractor_source_context(diagnostics):
 
 
 def run(argv, log, *, cwd=None, env=None, timeout=180, on_line=None, secret="", limit_memory=True,
-        cancel=None, extraction_tool=None, check_deadline=None):
+        cancel=None, extraction_tool=None, check_deadline=None, file_limit_mib=256):
   check_cancelled(cancel)
   log.parent.mkdir(parents=True, exist_ok=True)
   # prlimit bounds generated binaries and compiler output. The process group is
   # killed as a unit on timeout.
   executable = Path(argv[0]).name
   memory = ["--as=17179869184"] if limit_memory else []
-  argv = ["prlimit", *memory, "--fsize=268435456", "--core=0", "--", *map(str, argv)]
+  argv = ["prlimit", *memory, f"--fsize={file_limit_mib * 1024**2}", "--core=0", "--", *map(str, argv)]
   truncated = False
   with log.open("w", encoding="utf-8") as output:
     raw = log.with_suffix(".output.tmp")
@@ -327,6 +326,8 @@ def run(argv, log, *, cwd=None, env=None, timeout=180, on_line=None, secret="", 
       output.write("\n[Log truncated]\n")
   if child.returncode:
     output = log.read_text(errors="replace")
+    if child.returncode in (-signal.SIGXFSZ, 128 + signal.SIGXFSZ):
+      output = f"Process exceeded its {file_limit_mib:,} MiB per-file limit.\n{output}"
     if extraction_tool:
       raise ExtractionToolError(extraction_failure(extraction_tool, output, child.returncode))
     tail = output[-4500:].strip()
@@ -394,14 +395,15 @@ def check_projected_results(query, columns, crate, dataset, report, *, on_stage,
   from .bench import compare_projected_rows, duckdb, write_harness
   on_stage("Waiting for the Rust benchmark slot to compare results…")
   with build_slot(cancel, timeout=RUST_QUEUE_TIMEOUT):
-    write_harness(query, columns, crate)
+    write_harness(columns, crate)
     binary = build_release(crate, report, cancel)
     on_stage("Running Rust once and comparing sorted projected rows with DuckDB…")
     with tempfile.TemporaryDirectory(prefix="result-check-", dir=report) as temporary:
       work = Path(temporary)
       rows = work / "rust.tsv"
       run(sandbox(crate, [binary, dataset, rows], readonly=True, data=dataset, output=work),
-          report / "rust-result.log", timeout=RUST_RUN_TIMEOUT, cancel=cancel)
+          report / "rust-result.log", timeout=RUST_RUN_TIMEOUT, cancel=cancel,
+          file_limit_mib=RESULT_CHECK_FILE_LIMIT_MIB)
       try:
         result = compare_projected_rows(query, columns, dataset, rows, work)
       except duckdb.Error as error:
@@ -410,7 +412,7 @@ def check_projected_results(query, columns, crate, dataset, report, *, on_stage,
       return result
 
 
-def extract(query, crate, destination, report_dir, *, cancel=None):
+def extract(crate, destination, report_dir, *, cancel=None):
   check_cancelled(cancel)
   for tool in (CHARON, AENEAS):
     if not tool.is_file():
@@ -421,30 +423,22 @@ def extract(query, crate, destination, report_dir, *, cancel=None):
   work = crate / ".extract"
   shutil.rmtree(work, ignore_errors=True)
   work.mkdir()
-  if query.native:
-    name = f"q{query.number}"
-    symbol = f"joblight::optimized::compact::{name}::{name}_compact"
-    namespace = f"joblight_optimized_compact_{name}"
-    entry = f"{namespace}.optimized.compact.{name}.{name}_compact"
-    stem = f"joblight-compact-optimized-{name}"
-  else:
-    symbol, namespace, entry, stem = "demo_query::run", "DemoQuery", "DemoQuery.run", "candidate"
-  llbc = work / f"{stem}.llbc"
-  run(sandbox(crate, [CHARON, "cargo", "--preset=aeneas", "--start-from", symbol,
-                      "--dest-file", llbc, "--", "--lib"], extra=[CHARON.parent], charon=True),
+  llbc = work / "candidate.llbc"
+  run(sandbox(crate, [CHARON, "cargo", "--preset=aeneas", "--start-from", "demo_query::run",
+                      "--dest-file", llbc, "--", "--release", "--lib"], extra=[CHARON.parent], charon=True),
       report_dir / "charon.log", timeout=300, cancel=cancel, extraction_tool="Charon")
   run(sandbox(crate, [AENEAS, "-backend", "lean", "-no-progress-bar", "-abort-on-error",
-                      "-diagnose-translation", "-namespace", namespace, llbc, "-dest", work],
+                      "-diagnose-translation", "-namespace", "DemoQuery", llbc, "-dest", work],
               extra=[AENEAS.parent]), report_dir / "aeneas.log", timeout=300, cancel=cancel,
       extraction_tool="Aeneas")
-  generated = work / (stem[0].upper() + stem[1:] + ".lean")
+  generated = work / "Candidate.lean"
   path = destination / "Generated.lean"
   shutil.copyfile(generated, path)
   source = path.read_text()
   if match := PLACEHOLDERS.search(source):
     line = source.count("\n", 0, match.start()) + 1
     raise ValueError(f"Generated Lean contains a placeholder at line {line}: {match[0].strip()[:240]}")
-  audit_generated(path, entry, report_dir, cancel=cancel)
+  audit_generated(path, "DemoQuery.run", report_dir, cancel=cancel)
   return path
 
 
@@ -479,15 +473,18 @@ def audit_generated(path, entry, report_dir, *, cancel=None):
 
 def proof_workspace(query, crate, generated, workspace):
   """Stage the launcher and only the shared Lean inputs it needs."""
-  target = workspace / "lean" / query.native_target
-  trusted = [LEAN / query.native_target / name for name in ("Spec.lean", "Contract.lean")]
-  missing = [path for path in (generated, *trusted) if not path.is_file()]
-  if missing:
-    raise ValueError("Missing proof inputs:\n" + "\n".join(str(path) for path in missing))
+  target = workspace / "lean" / query.proof_target
+  if not generated.is_file():
+    raise ValueError(f"Missing audited extraction: {generated}")
+  columns = joblight_columns(query, table_columns())
+  contracts = import_module("scripts.contract.gen-joblight-contracts")
+  module = ".".join(query.proof_target.parts)
+  spec, contract = contracts.render_generic_catalog(query.number, module, query.sql, generated.read_text(), columns)
   workspace.mkdir()
   for name in ("Cargo.toml", "Cargo.lock"):
     shutil.copyfile(crate / name, workspace / name)
   shutil.copytree(crate / "src", workspace / "src")
+  (workspace / "src/joblight").mkdir(exist_ok=True)
   shutil.copyfile(ROOT / "src/joblight/joblight.sql", workspace / "src/joblight/joblight.sql")
   shutil.copyfile(ROOT / "src/joblight/joblight_no_agg.sql", workspace / "src/joblight/joblight_no_agg.sql")
   shutil.copyfile(ROOT / "AGENTS.md", workspace / "AGENTS.md")
@@ -501,10 +498,12 @@ def proof_workspace(query, crate, generated, workspace):
   shutil.copytree(shared, isolated_lean / "VerifiedBespoke",
                   ignore=lambda folder, names: {"Joblight", "TPC_H", "Tpch"} & set(names)
                   if Path(folder) == shared else set())
+  shutil.copyfile(DEMO / "lean/GenericRows.lean", isolated_lean / "VerifiedBespoke/GenericRows.lean")
   target.mkdir(parents=True)
-  for path in trusted:
-    shutil.copyfile(path, target / path.name)
   shutil.copyfile(generated, target / "Generated.lean")
+  (target / "Spec.lean").write_text(spec)
+  (target / "Contract.lean").write_text(contract)
+  (workspace / "joblight-columns.json").write_text(json.dumps(columns))
   deps = isolated_lean / ".lake"
   deps.mkdir()
   (deps / "packages").symlink_to(LEAN / ".lake/packages", target_is_directory=True)
@@ -518,7 +517,9 @@ def proof_environment():
 
 
 def check_proof_inputs(query, workspace, on_line):
-  run([sys.executable, Path(__file__).with_name("proof_setup.py"), str(query.number)], workspace / "proof-setup.log",
+  launcher = workspace / "scripts/proof/prove-joblight.py"
+  run([sys.executable, launcher, "--implementation", "demo", "--query", str(query.number), "--prepare-only"],
+      workspace / "proof-setup.log",
       cwd=workspace, env=proof_environment(), timeout=3600, on_line=on_line, limit_memory=False)
 
 
@@ -527,12 +528,11 @@ def run_proof_launcher(query, workspace, on_line, on_usage, *, model, effort, ra
   if not shutil.which("codex", path=env["PATH"]):
     raise ValueError("Codex CLI was not found. Install it on the server or add it to PATH.")
   launcher = workspace / "scripts/proof/prove-joblight.py"
-  shutil.copyfile(ROOT / "scripts/proof/prove-joblight.py", launcher)
   secret = key()
   env["FOUNDRY_API_KEY"] = secret
   prices = json.dumps({tier: float(rate) for tier, rate in rates.items()})
-  command = [sys.executable, launcher, "--implementation", "optimized", "--query", str(query.number),
-             "--input-layout", "CompactRow", "--no-publish", "--model", model, "--effort", effort,
+  command = [sys.executable, launcher, "--implementation", "demo", "--query", str(query.number),
+             "--no-publish", "--model", model, "--effort", effort,
              "--pricing-json", prices,
              "--provider", "azure", "--foundry-url", endpoint()]
   results = workspace / "results/proof-runs"

@@ -50,6 +50,11 @@ LEAN_MCP_TOOLS = (
 
 
 def extracted_entry(source, implementation, query, layout):
+  if implementation == "demo":
+    if (layout != "FullRow" or len(re.findall(r"(?m)^namespace DemoQuery$", source)) != 1
+        or len(re.findall(r"(?m)^def run(?=[ \t\n])", source)) != 1):
+      raise ValueError(f"cannot identify DemoQuery.run for JOB-light Q{query}")
+    return "DemoQuery", "DemoQuery.run"
   namespaces = re.findall(r"(?m)^namespace (joblight(?:_[A-Za-z0-9_]+)?)$", source)
   module = implementation.replace("-", "_")
   compact = compact_entries(implementation).get(query) if layout == "CompactRow" else None
@@ -86,16 +91,23 @@ def validate_catalog_sources(target, query, implementation, lean_module, namespa
   if query > len(statements):
     raise ValueError(f"no SQL statement for Q{query} in {contracts.SQL_SOURCE}")
   spec_file, contract_file = target / "Spec.lean", target / "Contract.lean"
-  render = (contracts.render_compact_catalog if lean_module.endswith(".CompactRow")
-            else contracts.render_catalog)
-  spec, contract = render(query, implementation, lean_module, namespace, entry,
-                          statements[query - 1], source)
+  statement = statements[query - 1]
+  inputs = [sql]
+  if implementation == "demo":
+    schema = ROOT / "joblight-columns.json"
+    inputs.append(schema)
+    spec, contract = contracts.render_generic_catalog(query, lean_module, statement, source,
+                                                      json.loads(schema.read_text()))
+  else:
+    render = (contracts.render_compact_catalog if lean_module.endswith(".CompactRow")
+              else contracts.render_catalog)
+    spec, contract = render(query, implementation, lean_module, namespace, entry, statement, source)
   outputs = {spec_file: spec, contract_file: contract}
   for path, expected in outputs.items():
     if path.read_text() != expected:
       raise ValueError(f"{path.relative_to(ROOT)} differs from generated SQL input. "
               "Review it before replacing it.")
-  return sql
+  return inputs
 
 
 # The outer bwrap mount table enforces all filesystem restrictions.
@@ -393,9 +405,9 @@ def load_contract(target, query, implementation, lean_module, namespace, entry, 
   header = (contracts.COMPACT_CATALOG_HEADER if lean_module.endswith(".CompactRow")
             else contracts.CATALOG_HEADER)
   contract = contract_file.read_text()
-  if contract.startswith(header) or spec_file.read_text().startswith(header):
-    sql = validate_catalog_sources(target, query, implementation, lean_module, namespace, entry, source)
-    protected.extend((sql, spec_file, contract_file))
+  if implementation == "demo" or contract.startswith(header) or spec_file.read_text().startswith(header):
+    inputs = validate_catalog_sources(target, query, implementation, lean_module, namespace, entry, source)
+    protected.extend((*inputs, spec_file, contract_file))
   names = re.findall(r"(?m)^-- Proof solution: ([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)[ \t]*$", contract)
   if len(names) != 1:
     raise ValueError(f"{contract_file} must have one '-- Proof solution: <qualified name>' line")
@@ -506,7 +518,11 @@ def verify(lean_module, contract, solution, entry, directory, env, workspace=Non
 
 def proof_prompt(entry, query, implementation, layout, solution, proof, scratch, lean_module, contract):
   namespace = contract_namespace(solution)
-  if layout == "CompactRow":
+  if implementation == "demo":
+    inputs = ("Use the fixed generic row abstraction and SQL specification from Spec.lean. "
+              "The contract's checkedRun calls DemoQuery.run and rejects malformed output rows. "
+              "Show that each returned row has the required arity and contains integer ID cells.")
+  elif layout == "CompactRow":
     inputs = "Use the fixed compact input abstraction and SQL specification from Spec.lean."
   else:
     inputs = "Use the existing SQL and full-field abstractions."
@@ -544,7 +560,7 @@ Trusted Lean check (the launcher imports {lean_module}.Correctness):
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument("--implementation", required=True, choices=METHODS)
+  parser.add_argument("--implementation", required=True, choices=(*METHODS, "demo"))
   parser.add_argument("--query", type=int, default=1)
   parser.add_argument("--model", default=MODEL, help="model to run for a live proof attempt")
   parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max", "ultra", "persistent"), default=EFFORT,
@@ -582,6 +598,8 @@ def main():
     parser.error("--query must be positive")
   if args.publish_only and not args.publish:
     parser.error("--publish-only and --no-publish cannot be used together")
+  if args.publish_only and args.implementation == "demo":
+    parser.error("demo proofs are stored in the session workspace")
   offline = args.prepare_only or args.check_only or args.publish_only or args.check_sandbox
   if not offline and args.provider is None:
     parser.error("live proof attempts require --provider azure or --provider openai")
@@ -589,8 +607,9 @@ def main():
     parser.error("--foundry-url requires --provider azure and an HTTPS endpoint")
   implementation = args.implementation
   query = args.query
-  lean_module = f"VerifiedBespoke.Joblight.{METHODS[implementation]}.Q{query}"
-  supports_compact = query in compact_entries(implementation)
+  folder = "Demo" if implementation == "demo" else METHODS[implementation]
+  lean_module = f"VerifiedBespoke.Joblight.{folder}.Q{query}"
+  supports_compact = implementation != "demo" and query in compact_entries(implementation)
   layout = args.input_layout or ("CompactRow" if supports_compact else "FullRow")
   if layout == "CompactRow" and not supports_compact:
     parser.error(f"no CompactRow entry point for {implementation} Q{query}")
@@ -606,7 +625,7 @@ def main():
              if not path.is_file()]
   if missing:
     message = "missing proof inputs:\n" + "\n".join(f"  {path.relative_to(ROOT)}" for path in missing)
-    if generated in missing:
+    if generated in missing and implementation != "demo":
       message += ("\nTo create Generated.lean, run:\n"
                   f"  python3 scripts/extraction/extract-joblight.py {implementation} "
                   f"--queries {query} --input-layout {layout} --if-missing")
@@ -635,7 +654,7 @@ def main():
     mode = "check-only"
   elif args.publish_only:
     mode = "publish-only"
-  publish = args.publish and mode in ("codex", "publish-only")
+  publish = args.publish and implementation != "demo" and mode in ("codex", "publish-only")
   lean_mcp = None
   if args.lean_mcp and mode == "codex":
     try:
